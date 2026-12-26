@@ -755,25 +755,62 @@ def run_check_f(append_csv: bool = True):
         print(f"    {g:8s} (n={len(s):2d}): SD(ly)={sd_y:.3f}, slope={sl:+.3f}, r={rv:+.3f} (p={pv:.4f})")
         rows_f.append({"check": "F3_GroupSlope", "model": g, "n": len(s), "fold_sd": sd_y, "mean_all": float(sl), "r_oof": float(rv), "p_oof": float(pv)})
 
-    # F4. IPW Attrition-Weighted Means (N=90 -> N=71) & 80% Power MDE
-    ab90 = sc_df[sc_df["diagnosis"].isin(["ADHD", "BIPOLAR"])].copy()
+    # F4. Morphology-Calibrated IPW Attrition Weighting (N=90 -> N=71), Exact Entropy-Tilting Calibration, & 80% Power MDE
+    from scipy.optimize import brentq
+    idx_lcgo_st = np.flatnonzero(df_st["scid_group5"].isin(["ADHD", "BP-only"]).to_numpy())
+    idx_pr_st = np.flatnonzero(df_st["scid_group5"].isin(["BP+ADHD", "CONTROL"]).to_numpy())
+    X_mo = st_npz["morph_150"].astype(np.float64)
+    bio_st = df_st[["age", "gender_M", "eTIV_L"]].to_numpy(float)
+    bat_st = df_st["scanner_35426"].to_numpy(int)
+    cov_st = np.column_stack([bio_st, bat_st.astype(float)])
+    Y_bin_st = (df_st["scid_group5"].to_numpy() == "BP-only").astype(float)[:, None]
+    r_cb_t1 = run_cv_with_optional_combat(
+        X_mo[idx_lcgo_st], Y_bin_st[idx_lcgo_st], bat_st[idx_lcgo_st], bio_st[idx_lcgo_st], bio_st[idx_lcgo_st], cov_st[idx_lcgo_st],
+        df_st.iloc[idx_lcgo_st]["scid_group5"].to_numpy(), use_combat=True, n_lv_eval=1, orient_col=0, orient_pos=True, n_perm_cv=0,
+        X_proj_raw=X_mo[idx_pr_st], batch_proj=bat_st[idx_pr_st], X_bio_proj=bio_st[idx_pr_st], X_deconf_proj=bio_st[idx_pr_st],
+    )
+    s_all_t1 = np.concatenate([r_cb_t1["lx_oof"], r_cb_t1["lx_proj"]])
+    mu_t1, sd_t1 = s_all_t1.mean(), s_all_t1.std()
+    t1_map = dict(zip(df_st.iloc[idx_lcgo_st]["participant_id"], (r_cb_t1["lx_oof"] - mu_t1) / sd_t1))
+    t1_map.update(zip(df_st.iloc[idx_pr_st]["participant_id"], (r_cb_t1["lx_proj"] - mu_t1) / sd_t1))
+
+    ab90 = df_st[df_st["diagnosis"].isin(["ADHD", "BIPOLAR"])].copy()
+    ab90["t1_morph"] = ab90["participant_id"].map(t1_map)
     ab90["passed_fmri"] = ab90["participant_id"].isin(coords["participant_id"]).astype(int)
-    ab90["is_bd"] = (ab90["diagnosis"] == "BIPOLAR").astype(float)
+    ab90["is_bd_only"] = (ab90["scid_group5"] == "BP-only").astype(float)
+    ab90["is_comorb"] = (ab90["scid_group5"] == "BP+ADHD").astype(float)
     ab90["is_past_adhd"] = ((ab90["scid_group5"] == "BP+ADHD") & (ab90["scid_adhd_status"] == "Past")).astype(float)
-    Xi = ab90[["age", "gender_M", "is_bd", "is_past_adhd", "ymrs_score", "hamd_17"]].fillna(0).to_numpy(float)
+    ab90["comorb_x_male"] = ab90["is_comorb"] * ab90["gender_M"]
+    ab90["comorb_x_morph"] = ab90["is_comorb"] * ab90["t1_morph"]
+    cal_cols = ["age", "gender_M", "is_bd_only", "is_comorb", "is_past_adhd", "t1_morph", "comorb_x_male", "comorb_x_morph", "ymrs_score", "hamd_17"]
+    Xi = ab90[cal_cols].fillna(0).to_numpy(float)
     Xi_z = (Xi - Xi.mean(0)) / (Xi.std(0) + 1e-12)
-    lr = LogisticRegression(C=1.0, max_iter=500).fit(Xi_z, ab90["passed_fmri"].to_numpy())
-    ab90["ipw"] = 1.0 / np.clip(lr.predict_proba(Xi_z)[:, 1], 0.10, 0.99)
-    ab71 = coords[coords["scid_group5"].isin(["ADHD", "BP-only", "BP+ADHD"])].merge(ab90[["participant_id", "ipw"]], on="participant_id", how="left")
-    print("  [F4] IPW Attrition-Weighted Means (N=71):")
-    for col in ["LCGO_Morph_Diff_z", "LCGO_rsFC_Clin8_Act_z"]:
+    lr = LogisticRegression(C=1.0, max_iter=1000).fit(Xi_z, ab90["passed_fmri"].to_numpy())
+    ab90["ipw_cal"] = 1.0 / np.clip(lr.predict_proba(Xi_z)[:, 1], 0.08, 0.99)
+    ab71 = coords[coords["scid_group5"].isin(["ADHD", "BP-only", "BP+ADHD"])].merge(
+        ab90[["participant_id", "t1_morph", "ipw_cal"]], on="participant_id", how="left"
+    )
+    print("  [F4] Morphology-Calibrated IPW Means (N=71):")
+    for col in ["t1_morph", "LCGO_rsFC_Clin8_Act_z"]:
         wm = {}
         for g in ["ADHD", "BP-only", "BP+ADHD"]:
             s = ab71[ab71["scid_group5"] == g]
-            wm[g] = float(np.average(s[col], weights=s["ipw"]))
-            rows_f.append({"check": "F4_IPW_Means", "model": f"{col}_{g}", "n": len(s), "mean_all": wm[g]})
-        extra = f" | interp={100*(wm['BP+ADHD']-wm['ADHD'])/(wm['BP-only']-wm['ADHD']):.1f}%" if "Morph" in col else ""
+            wm[g] = float(np.average(s[col], weights=s["ipw_cal"]))
+            rows_f.append({"check": "F4_IPW_Calibrated", "model": f"{col}_{g}", "n": len(s), "mean_all": wm[g]})
+        extra = f" | interp={100*(wm['BP+ADHD']-wm['ADHD'])/(wm['BP-only']-wm['ADHD']):.1f}%" if col == "t1_morph" else ""
         print(f"    {col:22s}: ADHD={wm['ADHD']:+.3f}, BD-only={wm['BP-only']:+.3f}, BD+ADHD={wm['BP+ADHD']:+.3f}{extra}")
+
+    sub12 = ab71[ab71["scid_group5"] == "BP+ADHD"]
+    m12 = sub12["t1_morph"].to_numpy(float)
+    f12 = sub12["LCGO_rsFC_Clin8_Act_z"].to_numpy(float)
+    target_m = float(ab90.loc[ab90["scid_group5"] == "BP+ADHD", "t1_morph"].mean())
+    lam = brentq(lambda l: np.sum(np.exp(l * m12) * m12) / np.sum(np.exp(l * m12)) - target_m, -5, 5)
+    w_tilt = np.exp(lam * m12); w_tilt /= w_tilt.sum()
+    tilt_f = float(np.sum(w_tilt * f12))
+    eff_n = float(1.0 / np.sum(w_tilt ** 2))
+    print(f"    Entropy-tilting (n=12 -> T1w target {target_m:+.3f}): calibrated rsFC={tilt_f:+.3f} (eff n={eff_n:.1f})")
+    rows_f.append({"check": "F4_Entropy_Tilting", "model": "BD+ADHD_rsFC_cal", "n": 12, "mean_all": tilt_f, "fold_sd": eff_n, "mean_nomdd": target_m})
+
     pw = TTestIndPower()
     d25 = float(pw.solve_power(effect_size=None, nobs1=12, ratio=25 / 12, alpha=0.05, power=0.80))
     d34 = float(pw.solve_power(effect_size=None, nobs1=12, ratio=34 / 12, alpha=0.05, power=0.80))
