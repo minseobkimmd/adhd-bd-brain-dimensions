@@ -1,0 +1,506 @@
+"""Step 20 (BP:CNNI Editor-in-Chief Desk-Triage Sensitivity Checks):
+  Check A: Fixed-effect OLS scanner residualization on X (replacing ComBat) across
+           primary discovery, LCGO, and within-diagnosis models (40x5 CV, B=5,000 matched).
+  Check B: Strict DSM-IV MDD (296.2x/296.3x), any depressive disorder, and lifetime SUD
+           confound audit (partial r, fresh in-fold adjusted CV, ADHD-no-MDD vs BD-only,
+           and depression-free HC projections).
+  Check C: No-GSR resting-state FC sensitivity (fc_net_nogsr) for Clinician Network rsFC
+           and Within-Diagnosis PLSC (CV r, matched p_cv, weight cosines, top edge signs).
+  Check D: SAGER sex-stratified LCGO positioning (T1w N=215 & shared fMRI N=172) and
+           formal Sex x Group interaction tests.
+
+Saves: <DS000030_BASE_DIR>/analysis/revised/r6_editor_triage_sensitivities.csv
+"""
+from __future__ import annotations
+
+import sys as _sys
+import os as _os
+if _os.path.dirname(_os.path.abspath(__file__)) not in _sys.path:
+    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from paths import BASE_DIR, load_src_module
+
+import os
+import time
+import warnings
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
+from sklearn.model_selection import RepeatedStratifiedKFold
+
+m18 = load_src_module("m18_mod", "13_matched_cv_permutations.py")
+core = m18.core
+scid_mod = m18.scid_mod
+u10 = m18.u10
+
+warnings.filterwarnings("ignore")
+
+# BASE_DIR imported from paths.py
+DATA_DIR = os.path.join(BASE_DIR, "analysis", "data")
+PHENO_DIR = os.path.join(BASE_DIR, "phenotype")
+REV_DIR = os.path.join(BASE_DIR, "analysis", "revised")
+
+SEED = 42
+N_SPLITS = 5
+N_REPEATS = 40
+N_PERM = 5000
+CHUNK = 500
+CLIN8_COLS = u10.CLIN8_COLS
+AB2 = ["SCID_ADHD", "SCID_Bipolar_I"]
+CLIN14_COLS = u10.CLIN6_COLS + u10.SR8_COLS
+
+
+def run_cv_with_optional_combat(
+    X_raw: np.ndarray,
+    Y_raw: np.ndarray,
+    batch: np.ndarray,
+    X_bio_cov: np.ndarray,
+    X_deconf_cov: np.ndarray,
+    Y_deconf_cov: np.ndarray,
+    strat_labels: np.ndarray,
+    use_combat: bool,
+    n_lv_eval: int,
+    orient_col: int,
+    orient_pos: bool = True,
+    n_perm_cv: int = N_PERM,
+    perm_within_groups: np.ndarray | None = None,
+    X_proj_raw: np.ndarray | None = None,
+    batch_proj: np.ndarray | None = None,
+    X_bio_proj: np.ndarray | None = None,
+    X_deconf_proj: np.ndarray | None = None,
+    seed: int = SEED,
+) -> dict:
+    """Matched 200-split (40x5) CV + OOF + optional unseen projection + BLAS Gram-kernel perms."""
+    n = len(Y_raw)
+    n_lv = min(n_lv_eval, X_raw.shape[1], Y_raw.shape[1])
+    total_folds = N_SPLITS * N_REPEATS
+
+    rng = np.random.default_rng(seed)
+    P_idx = np.empty((n_perm_cv, n), dtype=np.int32)
+    if perm_within_groups is None:
+        for b in range(n_perm_cv):
+            P_idx[b] = rng.permutation(n)
+    else:
+        g_idxs = [np.flatnonzero(perm_within_groups == g) for g in np.unique(perm_within_groups)]
+        base = np.arange(n, dtype=np.int32)
+        for b in range(n_perm_cv):
+            pidx = base.copy()
+            for gi in g_idxs:
+                pidx[gi] = rng.permutation(gi)
+            P_idx[b] = pidx
+
+    rskf = RepeatedStratifiedKFold(n_splits=N_SPLITS, n_repeats=N_REPEATS, random_state=seed)
+    obs_fold_r = np.empty((N_REPEATS, N_SPLITS, n_lv), dtype=np.float64)
+    null_sum = np.zeros((n_perm_cv, n_lv), dtype=np.float64)
+    lx_oof = np.zeros((n, n_lv), dtype=np.float64)
+    ly_oof = np.zeros((n, n_lv), dtype=np.float64)
+    cnt = np.zeros(n, dtype=np.float64)
+    has_proj = X_proj_raw is not None
+    lx_proj = np.zeros((len(X_proj_raw), n_lv), dtype=np.float64) if has_proj else None
+
+    for si, (tr, te) in enumerate(rskf.split(X_raw, strat_labels)):
+        ri, fi = divmod(si, N_SPLITS)
+        if use_combat:
+            cb = u10.fit_combat(X_raw[tr], batch[tr], X_bio_cov[tr])
+            Xtr_c = u10.apply_combat(X_raw[tr], batch[tr], X_bio_cov[tr], cb)
+            Xte_c = u10.apply_combat(X_raw[te], batch[te], X_bio_cov[te], cb)
+            Xp_c = u10.apply_combat(X_proj_raw, batch_proj, X_bio_proj, cb) if has_proj else None
+        else:
+            Xtr_c, Xte_c = X_raw[tr], X_raw[te]
+            Xp_c = X_proj_raw if has_proj else None
+
+        mx = core.fit_deconfound(Xtr_c, X_deconf_cov[tr])
+        Xtr = core.apply_deconfound(Xtr_c, X_deconf_cov[tr], mx)
+        Xte = core.apply_deconfound(Xte_c, X_deconf_cov[te], mx)
+        Xp = core.apply_deconfound(Xp_c, X_deconf_proj, mx) if has_proj else None
+
+        denom = float(len(tr) - 1)
+        K_tr = (Xtr @ Xtr.T) / (denom * denom)
+        K_te = (Xte @ Xtr.T) / denom
+        n_tr, n_te, q = len(tr), len(te), Y_raw.shape[1]
+
+        M_tr, A_te = m18.build_resid_ops(Y_deconf_cov[tr], Y_deconf_cov[te])
+        Ytr_res_o = M_tr @ Y_raw[tr]
+        Yte_res_o = Y_raw[te] - A_te @ Y_raw[tr]
+        rm_o = Ytr_res_o.mean(axis=0, keepdims=True)
+        rs_o = Ytr_res_o.std(axis=0, ddof=1, keepdims=True)
+        rs_o = np.where(rs_o < 1e-10, 1.0, rs_o)
+        Ytr_o = (Ytr_res_o - rm_o) / rs_o
+        Yte_o = (Yte_res_o - rm_o) / rs_o
+
+        G_o = Ytr_o.T @ (K_tr @ Ytr_o)
+        _, evec_o = np.linalg.eigh(G_o)
+        Vk_o = evec_o[:, ::-1][:, :n_lv]
+        Uk_o = (Xtr.T @ Ytr_o) @ Vk_o / denom
+        Uk_o = Uk_o / np.maximum(np.linalg.norm(Uk_o, axis=0, keepdims=True), 1e-15)
+
+        # Deterministic fold-local clinical sign orientation for OOF scores
+        k_ref = n_lv - 1
+        if (orient_pos and Vk_o[orient_col, k_ref] < 0) or (not orient_pos and Vk_o[orient_col, k_ref] > 0):
+            Vk_o[:, k_ref] = -Vk_o[:, k_ref]
+            Uk_o[:, k_ref] = -Uk_o[:, k_ref]
+
+        lxt_o = Xte @ Uk_o
+        lyt_o = Yte_o @ Vk_o
+        lx_oof[te] += lxt_o
+        ly_oof[te] += lyt_o
+        cnt[te] += 1.0
+        if has_proj:
+            lx_proj += Xp @ Uk_o
+        obs_fold_r[ri, fi] = m18.batched_pearson_r(lxt_o[None, :, :], lyt_o[None, :, :])[0]
+
+        if n_perm_cv > 0:
+            for start in range(0, n_perm_cv, CHUNK):
+                end = min(start + CHUNK, n_perm_cv)
+                C = end - start
+                Pc = P_idx[start:end]
+                Y_tr_raw_2d = Y_raw[Pc[:, tr]].transpose(1, 0, 2).reshape(n_tr, C * q)
+                Y_te_raw_2d = Y_raw[Pc[:, te]].transpose(1, 0, 2).reshape(n_te, C * q)
+                Y_tr_res_2d = M_tr @ Y_tr_raw_2d
+                Y_te_res_2d = Y_te_raw_2d - A_te @ Y_tr_raw_2d
+                Y_tr_res = Y_tr_res_2d.reshape(n_tr, C, q)
+                r_mean = Y_tr_res.mean(axis=0, keepdims=True)
+                r_std = Y_tr_res.std(axis=0, ddof=1, keepdims=True)
+                r_std = np.where(r_std < 1e-10, 1.0, r_std)
+                Y_tr = (Y_tr_res - r_mean) / r_std
+                Y_te = (Y_te_res_2d.reshape(n_te, C, q) - r_mean) / r_std
+                Y_tr_2d = Y_tr.reshape(n_tr, C * q)
+                KY = (K_tr @ Y_tr_2d).reshape(n_tr, C, q)
+                Kte_Y = (K_te @ Y_tr_2d).reshape(n_te, C, q)
+                G = np.matmul(Y_tr.transpose(1, 0, 2).transpose(0, 2, 1), KY.transpose(1, 0, 2))
+                _, evecs = np.linalg.eigh(G)
+                Vk = evecs[:, :, -n_lv:][:, :, ::-1]
+                lxt = np.matmul(Kte_Y.transpose(1, 0, 2), Vk)
+                lyt = np.matmul(Y_te.transpose(1, 0, 2), Vk)
+                null_sum[start:end] += m18.batched_pearson_r(lxt, lyt)
+
+    lx_oof /= cnt[:, None]
+    ly_oof /= cnt[:, None]
+    if has_proj:
+        lx_proj /= float(total_folds)
+    k_eval = n_lv - 1
+    r_oof, p_oof = stats.pearsonr(lx_oof[:, k_eval], ly_oof[:, k_eval])
+    T_obs = obs_fold_r.reshape(-1, n_lv).mean(axis=0)
+    fold_sd = obs_fold_r.reshape(-1, n_lv).std(axis=0, ddof=1)
+    T_null = null_sum / float(total_folds) if n_perm_cv > 0 else None
+    exc = int((T_null[:, k_eval] >= T_obs[k_eval]).sum()) if n_perm_cv > 0 else -1
+    p_cv = float((1.0 + exc) / (n_perm_cv + 1.0)) if n_perm_cv > 0 else np.nan
+    return {
+        "cv_r": float(T_obs[k_eval]), "fold_sd": float(fold_sd[k_eval]),
+        "B": n_perm_cv, "exceed": exc, "p_cv": p_cv,
+        "r_oof": float(r_oof), "p_oof": float(p_oof),
+        "lx_oof": lx_oof[:, k_eval], "ly_oof": ly_oof[:, k_eval],
+        "lx_proj": lx_proj[:, k_eval] if has_proj else None,
+    }
+
+
+def partial_corr(x, y, covs):
+    M = sm.add_constant(np.asarray(covs, dtype=np.float64))
+    rx = sm.OLS(np.asarray(x, dtype=np.float64), M).fit().resid
+    ry = sm.OLS(np.asarray(y, dtype=np.float64), M).fit().resid
+    return stats.pearsonr(rx, ry)
+
+
+def cohens_d(a, b):
+    na, nb = len(a), len(b)
+    sp = np.sqrt(((na - 1) * np.var(a, ddof=1) + (nb - 1) * np.var(b, ddof=1)) / (na + nb - 2))
+    return float((np.mean(a) - np.mean(b)) / (sp + 1e-12))
+
+
+def main():
+    t0 = time.time()
+    print("=== Step 20: BP:CNNI Editor-in-Chief Desk-Triage Sensitivities ===")
+
+    sc_df = pd.read_csv(os.path.join(DATA_DIR, "structural_cohort.csv"))
+    scid_raw = pd.read_csv(os.path.join(PHENO_DIR, "scid.tsv"), sep="\t")
+    dx_cols = [f"scid_dx{i}" for i in range(1, 9)]
+
+    def flag_strict_mdd(row):
+        return int(any(str(row.get(c, "")).startswith(("296.2", "296.3")) for c in dx_cols))
+
+    def flag_any_dep(row):
+        for c in dx_cols:
+            v = str(row.get(c, ""))
+            if v.startswith(("296.2", "296.3", "311", "300.4")):
+                return 1
+        return 0
+
+    scid_raw["strict_mdd"] = scid_raw.apply(flag_strict_mdd, axis=1)
+    scid_raw["any_dep"] = scid_raw.apply(flag_any_dep, axis=1)
+    sc_df = sc_df.merge(scid_raw[["participant_id", "strict_mdd", "any_dep"]], on="participant_id", how="left")
+
+    st_npz = np.load(os.path.join(DATA_DIR, "structural_features.npz"), allow_pickle=True)
+    md_npz = np.load(os.path.join(DATA_DIR, "mind_features.npz"), allow_pickle=True)
+    fc_npz = np.load(os.path.join(DATA_DIR, "fc_matrices.npz"), allow_pickle=True)
+
+    df_st = sc_df.set_index("participant_id").loc[list(st_npz["participant_ids"])].reset_index()
+    df_fc = sc_df.set_index("participant_id").loc[list(fc_npz["participant_ids"])].reset_index()
+    scid_st = scid_mod.build_scid_matrices(df_st)
+
+    print("Strict DSM-IV MDD check (T1w N=265):", df_st.groupby("scid_group5")["strict_mdd"].sum().to_dict())
+    print("Any dep (MDD+NOS+Dysth) (T1w N=265):", df_st.groupby("scid_group5")["any_dep"].sum().to_dict())
+    print("Strict DSM-IV MDD check (fMRI N=199):", df_fc.groupby("scid_group5")["strict_mdd"].sum().to_dict())
+    print("Any dep (MDD+NOS+Dysth) (fMRI N=199):", df_fc.groupby("scid_group5")["any_dep"].sum().to_dict())
+
+    idx_ab_st = np.flatnonzero(df_st["diagnosis"].isin(["ADHD", "BIPOLAR"]).to_numpy())
+    idx_hc_st = np.flatnonzero(df_st["diagnosis"].to_numpy() == "CONTROL")
+    idx_lcgo_st = np.flatnonzero(df_st["scid_group5"].isin(["ADHD", "BP-only"]).to_numpy())
+    idx_pr_st = np.flatnonzero(df_st["scid_group5"].isin(["BP+ADHD", "CONTROL"]).to_numpy())
+
+    idx_c98 = np.flatnonzero(df_fc["is_clinical"].to_numpy() == 1)
+    idx_hc_fc = np.flatnonzero(df_fc["diagnosis"].to_numpy() == "CONTROL")
+    idx_lcgo_fc = np.flatnonzero(df_fc["scid_group5"].isin(["ADHD", "BP-only", "SCHZ"]).to_numpy())
+    idx_pr_fc = np.flatnonzero(df_fc["scid_group5"].isin(["BP+ADHD", "CONTROL"]).to_numpy())
+
+    X_mo = st_npz["morph_150"].astype(np.float64)
+    X_md = md_npz["mind_degree"].astype(np.float64)
+    X_fc = fc_npz["fc_net_gsr"].astype(np.float64)
+    X_fc_ng = fc_npz["fc_net_nogsr"].astype(np.float64)
+
+    bio_st = df_st[["age", "gender_M", "eTIV_L"]].to_numpy(float)
+    bat_st = df_st["scanner_35426"].to_numpy(int)
+    cov_st = np.column_stack([bio_st, bat_st.astype(float)])
+
+    bio_fc = df_fc[["age", "gender_M", "mean_fd"]].to_numpy(float)
+    bat_fc = df_fc["scanner_35426"].to_numpy(int)
+    cov_fc = np.column_stack([bio_fc, bat_fc.astype(float)])
+
+    Y_ab2 = scid_st[AB2].to_numpy(float)
+    Y_bin_st = (df_st["scid_group5"].to_numpy() == "BP-only").astype(float)[:, None]
+    Y_ab14 = df_st[CLIN14_COLS].to_numpy(float)
+    Y_c8 = df_fc[CLIN8_COLS].to_numpy(float)
+
+    rows = []
+
+    # =========================================================================
+    # CHECK A: Fixed-Effect OLS Scanner Residualization on X (replacing ComBat)
+    # =========================================================================
+    print("\n=== [Check A] Fixed-Effect OLS Scanner Residualization on X (B=5,000 matched) ===")
+    g98 = df_fc.iloc[idx_c98]["scid_group5"].to_numpy()
+    dums98 = np.column_stack([(g98 == g).astype(float) for g in ["ADHD", "BP-only", "BP+ADHD"]])
+    ols_specs = [
+        ("Diag_Morph_LV1", X_mo[idx_ab_st], Y_ab2[idx_ab_st], bat_st[idx_ab_st], cov_st[idx_ab_st], cov_st[idx_ab_st],
+         df_st.iloc[idx_ab_st]["diagnosis"].to_numpy(), 1, 1, True, None,
+         X_mo[idx_hc_st], cov_st[idx_hc_st], bat_st[idx_hc_st], df_st.iloc[idx_hc_st]["scid_group5"].to_numpy()),
+        ("Diag_MIND_LV1", X_md[idx_ab_st], Y_ab2[idx_ab_st], bat_st[idx_ab_st], cov_st[idx_ab_st], cov_st[idx_ab_st],
+         df_st.iloc[idx_ab_st]["diagnosis"].to_numpy(), 1, 1, True, None,
+         X_md[idx_hc_st], cov_st[idx_hc_st], bat_st[idx_hc_st], df_st.iloc[idx_hc_st]["scid_group5"].to_numpy()),
+        ("Affect_Morph_LV2", X_mo[idx_ab_st], Y_ab14[idx_ab_st], bat_st[idx_ab_st], cov_st[idx_ab_st], cov_st[idx_ab_st],
+         df_st.iloc[idx_ab_st]["diagnosis"].to_numpy(), 2, 2, True, None,
+         X_mo[idx_hc_st], cov_st[idx_hc_st], bat_st[idx_hc_st], df_st.iloc[idx_hc_st]["scid_group5"].to_numpy()),
+        ("Clin_rsFC_LV1", X_fc[idx_c98], Y_c8[idx_c98], bat_fc[idx_c98], cov_fc[idx_c98], cov_fc[idx_c98],
+         df_fc.iloc[idx_c98]["diagnosis"].to_numpy(), 1, 6, True, None,
+         X_fc[idx_hc_fc], cov_fc[idx_hc_fc], bat_fc[idx_hc_fc], df_fc.iloc[idx_hc_fc]["scid_group5"].to_numpy()),
+        ("LCGO_Morph_LV1", X_mo[idx_lcgo_st], Y_bin_st[idx_lcgo_st], bat_st[idx_lcgo_st], cov_st[idx_lcgo_st], cov_st[idx_lcgo_st],
+         df_st.iloc[idx_lcgo_st]["scid_group5"].to_numpy(), 1, 0, True, None,
+         X_mo[idx_pr_st], cov_st[idx_pr_st], bat_st[idx_pr_st], df_st.iloc[idx_pr_st]["scid_group5"].to_numpy()),
+        ("LCGO_rsFC_LV1", X_fc[idx_lcgo_fc], Y_c8[idx_lcgo_fc], bat_fc[idx_lcgo_fc], cov_fc[idx_lcgo_fc], cov_fc[idx_lcgo_fc],
+         df_fc.iloc[idx_lcgo_fc]["scid_group5"].to_numpy(), 1, 6, True, None,
+         X_fc[idx_pr_fc], cov_fc[idx_pr_fc], bat_fc[idx_pr_fc], df_fc.iloc[idx_pr_fc]["scid_group5"].to_numpy()),
+        ("WithinDx_rsFC_LV1", X_fc[idx_c98], Y_c8[idx_c98], bat_fc[idx_c98],
+         np.column_stack([cov_fc[idx_c98], dums98]), np.column_stack([cov_fc[idx_c98], dums98]),
+         g98, 1, 6, True, g98, None, None, None, None),
+    ]
+    for name, Xu, Yu, btu, xcu, ycu, su, nlv, ocol, opos, pwg, Xpr, xcpr, btpr, gpr in ols_specs:
+        r = run_cv_with_optional_combat(
+            Xu, Yu, btu, xcu, xcu, ycu, su, use_combat=False,
+            n_lv_eval=nlv, orient_col=ocol, orient_pos=opos, n_perm_cv=N_PERM,
+            perm_within_groups=pwg,
+            X_proj_raw=Xpr, batch_proj=btpr, X_bio_proj=xcpr, X_deconf_proj=xcpr,
+        )
+        m0 = btu == 0; m1 = btu == 1
+        r_s0 = float(stats.pearsonr(r["lx_oof"][m0], r["ly_oof"][m0])[0])
+        r_s1 = float(stats.pearsonr(r["lx_oof"][m1], r["ly_oof"][m1])[0])
+        hc_t, hc_p = np.nan, np.nan
+        bdab_str = ""
+        if Xpr is not None:
+            hc_m = gpr == "CONTROL"
+            hv0 = r["lx_proj"][hc_m & (btpr == 0)]
+            hv1 = r["lx_proj"][hc_m & (btpr == 1)]
+            hc_t, hc_p = stats.ttest_ind(hv0, hv1, equal_var=False)
+            if name == "LCGO_Morph_LV1":
+                sd_ref = np.std(np.concatenate([r["lx_oof"], r["lx_proj"][gpr == "BP+ADHD"]]))
+                ma = float(np.mean(r["lx_oof"][su == "ADHD"]) / sd_ref)
+                mb = float(np.mean(r["lx_oof"][su == "BP-only"]) / sd_ref)
+                mab = float(np.mean(r["lx_proj"][gpr == "BP+ADHD"]) / sd_ref)
+                pct = 100.0 * (mab - ma) / (mb - ma)
+                bdab_str = f" | T1w18 interp={pct:.1f}% (ADHD={ma:+.3f}, BD={mb:+.3f}, BD+ADHD={mab:+.3f})"
+        print(f"  [OLS] {name:20s}: CV r={r['cv_r']:+.3f} (fSD={r['fold_sd']:.3f}) exc={r['exceed']:3d}/5000 p={r['p_cv']:.5f} | OOF={r['r_oof']:+.3f} | S0/S1={r_s0:+.3f}/{r_s1:+.3f} | HC scan p={hc_p:.4f}{bdab_str}")
+        rows.append({
+            "check": "A_OLS_Scanner", "model": name, "n": len(Yu),
+            "cv_r": r["cv_r"], "fold_sd": r["fold_sd"], "exceed": r["exceed"], "p_cv": r["p_cv"],
+            "r_oof": r["r_oof"], "p_oof": r["p_oof"], "r_sc35343": r_s0, "r_sc35426": r_s1,
+            "hc_scan_t": float(hc_t) if np.isfinite(hc_t) else np.nan,
+            "hc_scan_p": float(hc_p) if np.isfinite(hc_p) else np.nan,
+        })
+
+    # =========================================================================
+    # CHECK B: Strict DSM-IV MDD (296.2x/296.3x), Any Dep, & Lifetime SUD Audit
+    # =========================================================================
+    print("\n=== [Check B] Strict DSM-IV MDD, Any Dep, & Lifetime SUD Confound Audit ===")
+    # 1. Partial correlations on ComBat OOF scores
+    for name, Xu, Yu, btu, biou, covu, df_u, nlv, ocol, opos in [
+        ("Diag_Morph_LV1", X_mo[idx_ab_st], Y_ab2[idx_ab_st], bat_st[idx_ab_st], bio_st[idx_ab_st], cov_st[idx_ab_st], df_st.iloc[idx_ab_st], 1, 1, True),
+        ("Diag_MIND_LV1", X_md[idx_ab_st], Y_ab2[idx_ab_st], bat_st[idx_ab_st], bio_st[idx_ab_st], cov_st[idx_ab_st], df_st.iloc[idx_ab_st], 1, 1, True),
+        ("Affect_Morph_LV2", X_mo[idx_ab_st], Y_ab14[idx_ab_st], bat_st[idx_ab_st], bio_st[idx_ab_st], cov_st[idx_ab_st], df_st.iloc[idx_ab_st], 2, 2, True),
+        ("Clin_rsFC_LV1", X_fc[idx_c98], Y_c8[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98], cov_fc[idx_c98], df_fc.iloc[idx_c98], 1, 6, True),
+    ]:
+        ro = run_cv_with_optional_combat(
+            Xu, Yu, btu, biou, biou, covu, df_u["diagnosis"].to_numpy(),
+            use_combat=True, n_lv_eval=nlv, orient_col=ocol, orient_pos=opos, n_perm_cv=0,
+        )
+        C_mdd_sud = df_u[["strict_mdd", "scid_sud_lifetime"]].to_numpy(float)
+        C_dep_sud = df_u[["any_dep", "scid_sud_lifetime"]].to_numpy(float)
+        rp1, pp1 = partial_corr(ro["lx_oof"], ro["ly_oof"], C_mdd_sud)
+        rp2, pp2 = partial_corr(ro["lx_oof"], ro["ly_oof"], C_dep_sud)
+        print(f"  [Partial] {name:18s}: OOF={ro['r_oof']:+.3f} | |MDD+SUD={rp1:+.3f} (p={pp1:.4f}) | |AnyDep+SUD={rp2:+.3f} (p={pp2:.4f})")
+        rows.append({
+            "check": "B_MDD_SUD_Partial", "model": name, "n": len(Yu),
+            "r_oof": ro["r_oof"], "p_oof": ro["p_oof"],
+            "partial_mdd_sud_r": float(rp1), "partial_mdd_sud_p": float(pp1),
+            "partial_dep_sud_r": float(rp2), "partial_dep_sud_p": float(pp2),
+        })
+
+    # 2. Fresh in-fold ComBat CV adding strict_mdd + scid_sud_lifetime to X & Y covariates
+    mdd_sud_ab = df_st.iloc[idx_ab_st][["strict_mdd", "scid_sud_lifetime"]].to_numpy(float)
+    r_dm_adj = run_cv_with_optional_combat(
+        X_mo[idx_ab_st], Y_ab2[idx_ab_st], bat_st[idx_ab_st], bio_st[idx_ab_st],
+        np.column_stack([bio_st[idx_ab_st], mdd_sud_ab]),
+        np.column_stack([cov_st[idx_ab_st], mdd_sud_ab]),
+        df_st.iloc[idx_ab_st]["diagnosis"].to_numpy(),
+        use_combat=True, n_lv_eval=1, orient_col=1, orient_pos=True, n_perm_cv=N_PERM,
+    )
+    print(f"  [InFold MDD+SUD] Diag_Morph_LV1 (N=90): CV r={r_dm_adj['cv_r']:+.3f} exc={r_dm_adj['exceed']}/5000 p={r_dm_adj['p_cv']:.5f} | OOF={r_dm_adj['r_oof']:+.3f}")
+    rows.append({"check": "B_InFold_MDD_SUD", "model": "Diag_Morph_LV1", "n": 90,
+                 "cv_r": r_dm_adj["cv_r"], "fold_sd": r_dm_adj["fold_sd"], "exceed": r_dm_adj["exceed"], "p_cv": r_dm_adj["p_cv"], "r_oof": r_dm_adj["r_oof"]})
+
+    # 3. ADHD-without-MDD (n=21) vs BD-only (n=31) -> N=52 fresh ComBat 40x5 CV + OOF d
+    idx_nomdd = np.flatnonzero(
+        ((df_st["scid_group5"] == "ADHD") & (df_st["strict_mdd"] == 0)) | (df_st["scid_group5"] == "BP-only")
+    )
+    g_nomdd = df_st.iloc[idx_nomdd]["scid_group5"].to_numpy()
+    r_nomdd = run_cv_with_optional_combat(
+        X_mo[idx_nomdd], Y_bin_st[idx_nomdd], bat_st[idx_nomdd], bio_st[idx_nomdd],
+        bio_st[idx_nomdd], cov_st[idx_nomdd], g_nomdd,
+        use_combat=True, n_lv_eval=1, orient_col=0, orient_pos=True, n_perm_cv=N_PERM,
+    )
+    # Also existing LCGO Morph ComBat N=72 OOF scores on ADHD-no-MDD vs BD-only
+    r_lcgo_cb_t1 = run_cv_with_optional_combat(
+        X_mo[idx_lcgo_st], Y_bin_st[idx_lcgo_st], bat_st[idx_lcgo_st], bio_st[idx_lcgo_st],
+        bio_st[idx_lcgo_st], cov_st[idx_lcgo_st], df_st.iloc[idx_lcgo_st]["scid_group5"].to_numpy(),
+        use_combat=True, n_lv_eval=1, orient_col=0, orient_pos=True, n_perm_cv=0,
+        X_proj_raw=X_mo[idx_pr_st], batch_proj=bat_st[idx_pr_st],
+        X_bio_proj=bio_st[idx_pr_st], X_deconf_proj=bio_st[idx_pr_st],
+    )
+    df_l72 = df_st.iloc[idx_lcgo_st].copy()
+    df_l72["lcgo_m"] = r_lcgo_cb_t1["lx_oof"]
+    df_pr_st = df_st.iloc[idx_pr_st].copy()
+    df_pr_st["lcgo_m"] = r_lcgo_cb_t1["lx_proj"]
+    # Standardize to HC+ADHD+BD SD just like p1
+    sd_t1 = np.std(np.concatenate([df_l72["lcgo_m"].to_numpy(), df_pr_st["lcgo_m"].to_numpy()]))
+    mu_t1 = np.mean(np.concatenate([df_l72["lcgo_m"].to_numpy(), df_pr_st["lcgo_m"].to_numpy()]))
+    df_l72["lcgo_mz"] = (df_l72["lcgo_m"] - mu_t1) / sd_t1
+    df_pr_st["lcgo_mz"] = (df_pr_st["lcgo_m"] - mu_t1) / sd_t1
+
+    a_nm = df_l72.loc[(df_l72["scid_group5"] == "ADHD") & (df_l72["strict_mdd"] == 0), "lcgo_mz"].to_numpy()
+    a_wm = df_l72.loc[(df_l72["scid_group5"] == "ADHD") & (df_l72["strict_mdd"] == 1), "lcgo_mz"].to_numpy()
+    b_on = df_l72.loc[df_l72["scid_group5"] == "BP-only", "lcgo_mz"].to_numpy()
+    d_nm = cohens_d(b_on, a_nm)
+    t_nm, p_nm = stats.ttest_ind(b_on, a_nm)
+    t_am, p_am = stats.ttest_ind(a_nm, a_wm)
+    print(f"  [NoMDD N={len(idx_nomdd)}] Fresh LCGO Morph (ADHD-noMDD n={len(a_nm)} vs BD n={len(b_on)}): CV r={r_nomdd['cv_r']:+.3f} exc={r_nomdd['exceed']}/5000 p={r_nomdd['p_cv']:.5f}")
+    print(f"  [NoMDD OOF] Existing LCGO Morph: BD vs ADHD-noMDD d={d_nm:+.2f} (p={p_nm:.4f}) | ADHD-noMDD ({a_nm.mean():+.3f}) vs ADHD+MDD ({a_wm.mean():+.3f}) p={p_am:.4f}")
+    rows.append({"check": "B_ADHD_noMDD_vs_BD", "model": "Fresh_LCGO_Morph", "n": len(idx_nomdd),
+                 "cv_r": r_nomdd["cv_r"], "fold_sd": r_nomdd["fold_sd"], "exceed": r_nomdd["exceed"], "p_cv": r_nomdd["p_cv"],
+                 "cohens_d": d_nm, "p_oof": float(p_nm)})
+
+    # 4. Depression-free HC projected means (Morph T1w + rsFC)
+    hc_st_all = df_pr_st[df_pr_st["scid_group5"] == "CONTROL"]
+    coords_fc = pd.read_csv(os.path.join(REV_DIR, "p1_lcgo_2d_coords_n172.csv")).merge(
+        df_fc[["participant_id", "strict_mdd", "any_dep"]], on="participant_id", how="left"
+    )
+    hc_fc_all = coords_fc[coords_fc["scid_group5"] == "CONTROL"]
+    for label, s_df, col_v in [("HC_Morph_T1w_z", hc_st_all, "lcgo_mz"), ("HC_rsFC_z", hc_fc_all, "LCGO_rsFC_Clin8_Act_z")]:
+        m_all = float(s_df[col_v].mean())
+        m_nomdd = float(s_df.loc[s_df["strict_mdd"] == 0, col_v].mean())
+        m_nodep = float(s_df.loc[s_df["any_dep"] == 0, col_v].mean())
+        n_all, n_nm, n_nd = len(s_df), int((s_df["strict_mdd"] == 0).sum()), int((s_df["any_dep"] == 0).sum())
+        _, p_hc_mdd = stats.ttest_ind(s_df.loc[s_df["strict_mdd"] == 0, col_v], s_df.loc[s_df["strict_mdd"] == 1, col_v])
+        print(f"  [{label}] All(n={n_all})={m_all:+.3f} | NoMDD(n={n_nm})={m_nomdd:+.3f} | NoAnyDep(n={n_nd})={m_nodep:+.3f} | MDD+ vs MDD- p={p_hc_mdd:.4f}")
+        rows.append({"check": "B_HC_DepFree", "model": label, "n": n_all, "mean_all": m_all, "mean_nomdd": m_nomdd, "mean_nodep": m_nodep, "p_oof": float(p_hc_mdd)})
+
+    # =========================================================================
+    # CHECK C: No-GSR Resting-State FC Sensitivity (fc_net_nogsr)
+    # =========================================================================
+    print("\n=== [Check C] No-GSR Resting-State FC Sensitivity (B=5,000 matched) ===")
+    cb_g = u10.fit_combat(X_fc[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98])
+    Xg_d = core.apply_deconfound(u10.apply_combat(X_fc[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98], cb_g), bio_fc[idx_c98], core.fit_deconfound(u10.apply_combat(X_fc[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98], cb_g), bio_fc[idx_c98]))
+    Yg_d = core.apply_deconfound(Y_c8[idx_c98], cov_fc[idx_c98], core.fit_deconfound(Y_c8[idx_c98], cov_fc[idx_c98]))
+    Ug, _, Vtg = np.linalg.svd((Xg_d.T @ Yg_d) / len(Xg_d), full_matrices=False)
+    ug0, vg0 = Ug[:, 0], Vtg[0]
+    if vg0[6] < 0: ug0, vg0 = -ug0, -vg0
+
+    cb_n = u10.fit_combat(X_fc_ng[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98])
+    Xn_cb = u10.apply_combat(X_fc_ng[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98], cb_n)
+    Xn_d = core.apply_deconfound(Xn_cb, bio_fc[idx_c98], core.fit_deconfound(Xn_cb, bio_fc[idx_c98]))
+    Un, _, Vtn = np.linalg.svd((Xn_d.T @ Yg_d) / len(Xn_d), full_matrices=False)
+    un0, vn0 = Un[:, 0], Vtn[0]
+    if vn0[6] < 0: un0, vn0 = -un0, -vn0
+
+    cos_u_ng = abs(float(np.dot(ug0, un0)))
+    cos_v_ng = abs(float(np.dot(vg0, vn0)))
+
+    r_ng = run_cv_with_optional_combat(
+        X_fc_ng[idx_c98], Y_c8[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98], bio_fc[idx_c98], cov_fc[idx_c98],
+        df_fc.iloc[idx_c98]["diagnosis"].to_numpy(), use_combat=True, n_lv_eval=1, orient_col=6, orient_pos=True, n_perm_cv=N_PERM,
+    )
+    r_ng_wd = run_cv_with_optional_combat(
+        X_fc_ng[idx_c98], Y_c8[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98],
+        np.column_stack([bio_fc[idx_c98], dums98]), np.column_stack([cov_fc[idx_c98], dums98]),
+        g98, use_combat=True, n_lv_eval=1, orient_col=6, orient_pos=True, n_perm_cv=N_PERM, perm_within_groups=g98,
+    )
+    net_labels = list(fc_npz["net_pair_labels"])
+    print(f"  [No-GSR] Clin_rsFC_LV1   : CV r={r_ng['cv_r']:+.3f} exc={r_ng['exceed']}/5000 p={r_ng['p_cv']:.5f} | OOF={r_ng['r_oof']:+.3f} | |cos u|={cos_u_ng:.3f}, |cos v|={cos_v_ng:.3f}")
+    print(f"  [No-GSR] WithinDx_rsFC   : CV r={r_ng_wd['cv_r']:+.3f} exc={r_ng_wd['exceed']}/5000 p={r_ng_wd['p_cv']:.5f} | OOF={r_ng_wd['r_oof']:+.3f}")
+    for key_e in ["SomMot–Limbic", "SomMot–Default", "SomMot–SalVentAttn", "DorsAttn–Subcortical", "DorsAttn–Limbic", "Cont (within)", "Default (within)", "Limbic–Default"]:
+        if key_e in net_labels:
+            ii = net_labels.index(key_e)
+            print(f"    {key_e:24s}: GSR u={ug0[ii]:+.3f} | No-GSR u={un0[ii]:+.3f}")
+    rows.append({"check": "C_NoGSR", "model": "Clin_rsFC_LV1", "n": 98, "cv_r": r_ng["cv_r"], "fold_sd": r_ng["fold_sd"], "exceed": r_ng["exceed"], "p_cv": r_ng["p_cv"], "r_oof": r_ng["r_oof"], "cos_u": cos_u_ng, "cos_v": cos_v_ng})
+    rows.append({"check": "C_NoGSR", "model": "WithinDx_rsFC_LV1", "n": 98, "cv_r": r_ng_wd["cv_r"], "fold_sd": r_ng_wd["fold_sd"], "exceed": r_ng_wd["exceed"], "p_cv": r_ng_wd["p_cv"], "r_oof": r_ng_wd["r_oof"]})
+
+    # =========================================================================
+    # CHECK D: SAGER Sex-Stratified LCGO Positioning & Sex x Group Interactions
+    # =========================================================================
+    print("\n=== [Check D] SAGER Sex-Stratified Positioning & Sex x Group Interactions ===")
+    df_t1_all = pd.concat([df_l72[["participant_id", "scid_group5", "scid_adhd_status", "gender_M", "lcgo_mz"]],
+                           df_pr_st[["participant_id", "scid_group5", "scid_adhd_status", "gender_M", "lcgo_mz"]]], ignore_index=True)
+    for dlabel, dsub, col_v in [
+        ("T1w_LCGO_Morph_N90", df_t1_all[df_t1_all["scid_group5"].isin(["ADHD", "BP-only", "BP+ADHD"])], "lcgo_mz"),
+        ("fMRI_LCGO_Morph_N71", coords_fc[coords_fc["scid_group5"].isin(["ADHD", "BP-only", "BP+ADHD"])], "LCGO_Morph_Diff_z"),
+        ("fMRI_LCGO_rsFC_N71", coords_fc[coords_fc["scid_group5"].isin(["ADHD", "BP-only", "BP+ADHD"])], "LCGO_rsFC_Clin8_Act_z"),
+    ]:
+        print(f"  [{dlabel}]")
+        for g in ["ADHD", "BP-only", "BP+ADHD"]:
+            for sx, sname in [(1, "Male"), (0, "Female")]:
+                vv = dsub.loc[(dsub["scid_group5"] == g) & (dsub["gender_M"] == sx), col_v].to_numpy()
+                mu = float(np.mean(vv)) if len(vv) else np.nan
+                print(f"    {g:8s} {sname:6s} (n={len(vv):2d}): mean={mu:+.3f}")
+                rows.append({"check": "D_SAGER_Sex", "model": f"{dlabel}_{g}_{sname}", "n": len(vv), "mean_all": mu})
+        # Formal Sex x Group ANOVA interaction
+        fit = smf.ols(f"{col_v} ~ C(scid_group5) * C(gender_M)", data=dsub).fit()
+        aov = sm.stats.anova_lm(fit, typ=2)
+        f_int = float(aov.loc["C(scid_group5):C(gender_M)", "F"])
+        p_int = float(aov.loc["C(scid_group5):C(gender_M)", "PR(>F)"])
+        print(f"    -> Sex x Group interaction: F={f_int:.2f}, p={p_int:.4f}")
+        rows.append({"check": "D_SAGER_Interaction", "model": dlabel, "n": len(dsub), "hc_scan_t": f_int, "hc_scan_p": p_int})
+
+    out_csv = os.path.join(REV_DIR, "r6_editor_triage_sensitivities.csv")
+    pd.DataFrame(rows).to_csv(out_csv, index=False)
+    print(f"\nSaved {out_csv} ({len(rows)} rows) | Elapsed: {time.time() - t0:.1f}s")
+
+
+if __name__ == "__main__":
+    main()

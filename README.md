@@ -45,7 +45,8 @@ adhd-bd-brain-dimensions/
     ├── 12_specificity_refit_audit.py         # Matched-sample 2x2 specificity full-pipeline refit audit
     ├── 13_matched_cv_permutations.py         # Gram-kernel matched 200-split (40x5) CV permutation engine
     ├── 14_final_all125_and_signonly_bsr.py   # All-125 matched CV permutations, no-eTIV within-dx & LV1 BSRs
-    └── 15_generate_submission_figures.py     # Reproduces submission Figures 1-4 (300 DPI)
+    ├── 15_generate_submission_figures.py     # Reproduces submission Figures 1-4 (300 DPI)
+    └── 16_editor_triage_sensitivities.py     # OLS scanner, MDD/SUD, no-GSR & SAGER sex-stratified checks
 ```
 
 No raw OpenNeuro participant data, NIfTI volumes, FreeSurfer surfaces, or intermediate binary caches are included in this repository.
@@ -118,7 +119,10 @@ python src/12_specificity_refit_audit.py
 # 4. Matched 200-split (40x5) CV permutations (all 125 discovery LVs) & LV1 sign-only BSRs
 python src/14_final_all125_and_signonly_bsr.py
 
-# 5. Publication figures (Figures 1-4, 300 DPI)
+# 5. Additional sensitivity checks (OLS scanner, MDD/SUD, no-GSR, SAGER sex-stratified)
+python src/16_editor_triage_sensitivities.py
+
+# 6. Publication figures (Figures 1-4, 300 DPI)
 python src/15_generate_submission_figures.py
 ```
 
