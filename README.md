@@ -1,4 +1,4 @@
-# Brain Morphology and Activation-Related Connectivity in Adult ADHD, Bipolar I Disorder, and Their Comorbidity
+# Brain Morphology and Transdiagnostic Activation-Related Connectivity in Adult ADHD, Bipolar I Disorder, and Their Comorbidity
 
 **Author:** Min Seob Kim  
 **Affiliation:** City Hall Station Saint Mary's Psychiatric Clinic  
@@ -9,7 +9,7 @@
 
 ## Overview
 
-This repository provides the reproducible analysis code and complete 125-component cross-validation permutation summary table accompanying the manuscript *"Brain Morphology and Activation-Related Connectivity in Adult ADHD, Bipolar I Disorder, and Their Comorbidity."*
+This repository provides the reproducible analysis code and complete 125-component cross-validation permutation summary table accompanying the manuscript *"Brain Morphology and Transdiagnostic Activation-Related Connectivity in Adult ADHD, Bipolar I Disorder, and Their Comorbidity."*
 
 ### Summary of Main Findings
 
