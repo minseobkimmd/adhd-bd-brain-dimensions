@@ -13,9 +13,9 @@ This repository provides the reproducible analysis code and complete 125-compone
 
 ### Summary of Main Findings
 
-1. **Structural Differentiation of Adult ADHD and Bipolar I Disorder:** Across 90 adults with ADHD or bipolar I disorder (BD), a cortical morphometry dimension combining thickness, surface area, and subcortical volume distinguished recorded diagnostic groups (cross-validated *r* = 0.387, matched repeated-CV permutation *p* = 0.0002, catalog-wide Benjamini–Hochberg *q* = 0.025), supported by Morphometric INverse Divergence (MIND) cortical similarity and leave-comorbid-group-out (LCGO) replication (*r* = 0.421, *p* = 0.0010).
+1. **Structural Differentiation of Adult ADHD and Bipolar I Disorder:** Across 90 adults with ADHD or bipolar I disorder (BD), atlas-free vertex-wise `fsaverage5` cortical thickness and surface area (37,430 features, 10 mm FWHM cortical-only geodesic smoothing) distinguished recorded diagnostic groups (cross-validated *r* = 0.413, matched repeated-CV permutation *p* = 0.0002, *p*_Holm = 0.0004; LCGO *r* = 0.430, *p* = 0.0008), converging strongly with Desikan–Killiany parcellation (*r* = 0.938; *q*_45 = 0.009, *q*_125 = 0.025) and Morphometric INverse Divergence (MIND; *r* = 0.704). Regional cortical volume (thickness × area) cancelled these opposing effects (*r* = 0.144, *p* = 0.155).
 2. **Within-Diagnosis Activation-Related Functional Connectivity:** Across 98 participants with ADHD, BD, or schizophrenia-spectrum disorders, somatomotor–limbic and somatomotor–default connectivity covaried with motor energy, excitement, elevated mood, irritability, and tension opposing motor retardation and blunted affect (*r* = 0.340, *p* = 0.0032, *q* = 0.067). This dimension persisted after removing diagnostic group differences from both imaging and clinical measures inside every cross-validation fold (*r* = 0.288, matched within-diagnosis permutation *p* = 0.011; weight cosines > 0.95).
-3. **Multi-Level Profile of Comorbid ADHD:** Twelve comorbid BD+ADHD participants withheld during model estimation matched ADHD-only on core attentional and hyperactive symptoms while displaying higher affective/impulsive burden, intermediate mean morphology, and numerically higher activation-related connectivity than either single-disorder group.
+3. **Multi-Level Profile of Comorbid ADHD:** Twelve comorbid BD+ADHD participants withheld during model estimation matched ADHD-only on core attentional and hyperactive symptoms while displaying higher affective/impulsive burden, BD-leaning-to-intermediate vertex-wise morphology (*n* = 18 full T1w: −0.011 [70.4%]; *n* = 12 fMRI: −0.188 [39.4%]), and numerically higher activation-related connectivity (+0.431) than either single-disorder group.
 
 ---
 
@@ -46,7 +46,8 @@ adhd-bd-brain-dimensions/
     ├── 13_matched_cv_permutations.py         # Gram-kernel matched 200-split (40x5) CV permutation engine
     ├── 14_final_all125_and_signonly_bsr.py   # All-125 matched CV permutations, no-eTIV within-dx & LV1 BSRs
     ├── 15_generate_submission_figures.py     # Reproduces submission Figures 1-4 (300 DPI)
-    └── 16_editor_triage_sensitivities.py     # OLS scanner, MDD/SUD, no-GSR & SAGER sex-stratified checks
+    ├── 16_editor_triage_sensitivities.py     # OLS scanner, MDD/SUD, no-GSR & SAGER sex-stratified checks
+    └── 17_vertex_sbm_pipeline.py             # fsaverage5 vertex-wise CT+SA resampling, PLSC & audit helpers
 ```
 
 No raw OpenNeuro participant data, NIfTI volumes, FreeSurfer surfaces, or intermediate binary caches are included in this repository.
@@ -71,7 +72,7 @@ Expected directory layout under `$DS000030_BASE_DIR`:
 │   └── ... (self-report phenotypic TSV files)
 └── derivatives/
     ├── fmriprep/        # Preprocessed resting-state fMRI + confounds TSVs
-    └── freesurfer/      # FreeSurfer recon-all outputs (aparc/aseg stats & surfaces)
+    └── freesurfer/      # FreeSurfer recon-all outputs (aparc/aseg stats, sphere.reg & fsaverage5 template)
 ```
 
 ---
