@@ -9,15 +9,13 @@ Zero internal code identifiers (no T1_AB2_AB, T2_Clin8, LCGO_A1, Morph_150, ymrs
 """
 from __future__ import annotations
 
-import sys as _sys
-import os as _os
-if _os.path.dirname(_os.path.abspath(__file__)) not in _sys.path:
-    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
-from paths import BASE_DIR, load_src_module
-
 import os
 import pickle
 import warnings
+import sys as _sys
+if os.path.dirname(os.path.abspath(__file__)) not in _sys.path:
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from paths import BASE_DIR, load_src_module
 
 import numpy as np
 import pandas as pd
@@ -26,6 +24,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
+import nibabel as nib
 from nilearn import plotting
 
 u11 = load_src_module("u11", "08_brain_surface_utils.py")
@@ -33,6 +32,8 @@ u11 = load_src_module("u11", "08_brain_surface_utils.py")
 warnings.filterwarnings("ignore")
 
 DATA_DIR = os.path.join(BASE_DIR, "analysis", "data")
+FS5_SURF_DIR = os.path.join(BASE_DIR, "freesurfer", "fsaverage5", "surf")
+VX_DIR = os.path.join(BASE_DIR, "analysis", "vertex_sbm")
 U_DATA = os.path.join(BASE_DIR, "analysis", "unified", "data")
 U_TABLES = os.path.join(BASE_DIR, "analysis", "unified", "tables")
 REV_DIR = os.path.join(BASE_DIR, "analysis", "revised")
@@ -233,37 +234,53 @@ def make_figure1():
 
 
 def make_figure2():
-    st_npz = np.load(os.path.join(DATA_DIR, "structural_features.npz"), allow_pickle=True)
+    """Figure 2: Primary Vertex-Wise fsaverage5 CT+SA BSR Maps + MIND Degree Replication."""
     md_npz = np.load(os.path.join(DATA_DIR, "mind_features.npz"), allow_pickle=True)
     roi68 = list(md_npz["roi_68_labels"])
-    m150_labels = list(st_npz["morph_150_labels"])
     assets, _ = u11.load_sub10159_surf_assets(roi68)
 
+    vx_npz = np.load(os.path.join(VX_DIR, "fsaverage5_ct_sa_fwhm10.npz"), allow_pickle=True)
+    vx_bsr = np.load(os.path.join(VX_DIR, "vertex_sbm_diag_bsr.npz"))
+    pk_df = pd.read_csv(os.path.join(VX_DIR, "vertex_sbm_aparc_bsr_summary.csv"))
+
+    lh_ctx, rh_ctx = vx_npz["lh_ctx_idx"], vx_npz["rh_ctx_idx"]
+    lh_n = len(lh_ctx)
+    bsr_ct, bsr_sa = vx_bsr["bsr_ct"], vx_bsr["bsr_sa"]
+
+    fs5_meshes, fs5_sulcs = {}, {}
+    for h in ("lh", "rh"):
+        c, f = nib.freesurfer.read_geometry(os.path.join(FS5_SURF_DIR, f"{h}.inflated"))
+        fs5_meshes[h] = (c, f)
+        fs5_sulcs[h] = nib.freesurfer.read_morph_data(os.path.join(FS5_SURF_DIR, f"{h}.sulc"))
+
+    def expand_fs5(vec, h):
+        out = np.zeros(len(fs5_sulcs[h]), dtype=np.float32)
+        if h == "lh":
+            out[lh_ctx] = vec[:lh_n]
+        else:
+            out[rh_ctx] = vec[lh_n:]
+        return out
+
     bsr_r5 = np.load(os.path.join(REV_DIR, "r5_signonly_bsr.npz"))
-    bsr_morph = bsr_r5["Morph_150_bsr_X"]
-    bsr_mind = bsr_r5["MIND_Deg68_bsr_X"]
-    ct_vec = np.array([bsr_morph[m150_labels.index(f"CT_{r}")] for r in roi68])
-    sa_vec = np.array([bsr_morph[m150_labels.index(f"SA_{r}")] for r in roi68])
-    md_vec = np.array(bsr_mind[:68])
+    md_vec = np.array(bsr_r5["MIND_Deg68_bsr_X"][:68])
 
     fig = plt.figure(figsize=(17.8, 10.2), facecolor="white")
-    gs = gridspec.GridSpec(3, 5, width_ratios=[1, 1, 1, 1, 1.72], hspace=0.28, wspace=0.06,
+    gs = gridspec.GridSpec(3, 5, width_ratios=[1, 1, 1, 1, 1.78], hspace=0.28, wspace=0.06,
                            left=0.032, right=0.975, top=0.935, bottom=0.08)
 
-    row_specs = [
-        ("Cortical Thickness\n(Morphometry LV1)", ct_vec, 4.8),
-        ("Surface Area\n(Morphometry LV1)", sa_vec, 5.3),
-        ("MIND Nodal Degree\n(r=+0.281, p=0.0084,\nq_45=0.054, q_125=0.105)", md_vec, 4.3),
-    ]
     views = [("lh", "lateral", "L Lateral"), ("lh", "medial", "L Medial"),
              ("rh", "medial", "R Medial"), ("rh", "lateral", "R Lateral")]
-    for ri, (rtitle, vec68, vmax) in enumerate(row_specs):
+    vx_rows = [
+        ("Cortical Thickness\n(Vertex CT+SA LV1)", bsr_ct, 5.0),
+        ("Surface Area\n(Vertex CT+SA LV1)", bsr_sa, 5.0),
+    ]
+    for ri, (rtitle, bvec, vmax) in enumerate(vx_rows):
         for ci, (hemi, view, vlab) in enumerate(views):
             ax = fig.add_subplot(gs[ri, ci], projection="3d")
-            stat_v = u11.roi_vec_to_vertex_map(vec68, roi68, assets[hemi])
             plotting.plot_surf_stat_map(
-                assets[hemi]["mesh"], stat_v, hemi="left" if hemi == "lh" else "right",
-                view=view, bg_map=assets[hemi]["sulc"], bg_on_data=True, darkness=0.45,
+                fs5_meshes[hemi], expand_fs5(bvec, hemi),
+                hemi="left" if hemi == "lh" else "right",
+                view=view, bg_map=fs5_sulcs[hemi], bg_on_data=True, darkness=0.45,
                 cmap="RdBu_r", vmin=-vmax, vmax=vmax, threshold=1.96, colorbar=False, axes=ax,
             )
             if ri == 0:
@@ -272,20 +289,41 @@ def make_figure2():
                 ax.text2D(-0.08, 0.5, rtitle, transform=ax.transAxes, rotation=90,
                           ha="center", va="center", fontsize=8.4, fontweight="bold")
 
+    # Row 2: MIND Nodal Degree parcel replication (DK-68)
+    for ci, (hemi, view, _) in enumerate(views):
+        ax = fig.add_subplot(gs[2, ci], projection="3d")
+        stat_v = u11.roi_vec_to_vertex_map(md_vec, roi68, assets[hemi])
+        plotting.plot_surf_stat_map(
+            assets[hemi]["mesh"], stat_v, hemi="left" if hemi == "lh" else "right",
+            view=view, bg_map=assets[hemi]["sulc"], bg_on_data=True, darkness=0.45,
+            cmap="RdBu_r", vmin=-4.3, vmax=4.3, threshold=1.96, colorbar=False, axes=ax,
+        )
+        if ci == 0:
+            ax.text2D(-0.08, 0.5, "MIND Nodal Degree\n(r=+0.281, p=0.0084,\nq_45=0.054, q_125=0.105)",
+                      transform=ax.transAxes, rotation=90,
+                      ha="center", va="center", fontsize=8.2, fontweight="bold")
+
     ax_bar = fig.add_subplot(gs[0:2, 4])
-    ord_m = np.argsort(np.abs(bsr_morph))[::-1][:14][::-1]
-    lbls_m = [format_dk_roi(m150_labels[i]) for i in ord_m]
-    vals_m = bsr_morph[ord_m]
+    top_ct = pk_df[pk_df["Metric"] == "CT"].copy()
+    top_ct["abs_pk"] = top_ct["Peak_BSR"].abs()
+    top_ct = top_ct.sort_values("abs_pk", ascending=False).head(7)
+    top_sa = pk_df[pk_df["Metric"] == "SA"].copy()
+    top_sa["abs_pk"] = top_sa["Peak_BSR"].abs()
+    top_sa = top_sa.sort_values("abs_pk", ascending=False).head(7)
+    top14 = pd.concat([top_ct, top_sa], ignore_index=True).sort_values("Peak_BSR", ascending=True)
+    lbls_m = [f"{r.Metric}: {r.Hemi} {DK_NAMES.get(r.Region, r.Region)}" for r in top14.itertuples()]
+    vals_m = top14["Peak_BSR"].to_numpy(float)
     yp = np.arange(len(vals_m))
     ax_bar.barh(yp, vals_m, color=["#C0392B" if v > 0 else "#2471A3" for v in vals_m], alpha=0.9, height=0.72)
     ax_bar.axvline(0, color="black", lw=0.8)
     ax_bar.axvline(1.96, color="#666666", lw=0.8, ls="--")
     ax_bar.axvline(-1.96, color="#666666", lw=0.8, ls="--")
-    ax_bar.set_yticks(yp); ax_bar.set_yticklabels(lbls_m, fontsize=8.6)
-    ax_bar.set_xlabel("Bootstrap Ratio (BSR; dashed: ±1.96)\n(Blue: lower in BD | Red: lower in ADHD)")
-    ax_bar.set_title("Top Morphometric Features\n(r=+0.387, p_Holm=0.0004, q_45=0.009, q_125=0.025)", fontsize=8.3, pad=6)
+    ax_bar.set_yticks(yp); ax_bar.set_yticklabels(lbls_m, fontsize=8.4)
+    ax_bar.set_xlim(-7.1, 7.6)
+    ax_bar.set_xlabel("Peak Vertex BSR (dashed: ±1.96)\n(Blue: thinner in BD | Red: smaller SA in ADHD)")
+    ax_bar.set_title("Top Vertex CT & SA Peaks (aparc)\n(r=+0.413, p_Holm=0.0004)", fontsize=8.5, pad=6)
     pos_b = ax_bar.get_position()
-    ax_bar.set_position([pos_b.x0 + 0.082, pos_b.y0 + 0.02, pos_b.width - 0.082, pos_b.height - 0.035])
+    ax_bar.set_position([pos_b.x0 + 0.088, pos_b.y0 + 0.02, pos_b.width - 0.088, pos_b.height - 0.035])
 
     ax_md = fig.add_subplot(gs[2, 4])
     ord_d = np.argsort(np.abs(md_vec))[::-1][:8][::-1]
@@ -295,17 +333,17 @@ def make_figure2():
     ax_md.barh(yp_d, vals_d, color=["#C0392B" if v > 0 else "#2471A3" for v in vals_d], alpha=0.9, height=0.70)
     ax_md.axvline(0, color="black", lw=0.8)
     ax_md.axvline(1.96, color="#666666", lw=0.8, ls="--")
-    ax_md.set_yticks(yp_d); ax_md.set_yticklabels(lbls_d, fontsize=8.6)
+    ax_md.set_yticks(yp_d); ax_md.set_yticklabels(lbls_d, fontsize=8.4)
     ax_md.set_xlabel("BSR (+: lower MIND degree in ADHD; dashed: +1.96)")
     ax_md.set_title("Top MIND Nodal Degree Hubs\n(r=+0.281, p=0.0084, q_45=0.054, q_125=0.105)", fontsize=8.3, pad=5)
     pos_d = ax_md.get_position()
-    ax_md.set_position([pos_d.x0 + 0.082, pos_d.y0, pos_d.width - 0.082, pos_d.height - 0.022])
+    ax_md.set_position([pos_d.x0 + 0.088, pos_d.y0, pos_d.width - 0.088, pos_d.height - 0.022])
 
     cax = fig.add_axes([0.14, 0.044, 0.44, 0.018])
     sm_obj = plt.cm.ScalarMappable(cmap="RdBu_r", norm=plt.Normalize(vmin=-5.0, vmax=5.0))
     sm_obj.set_array([])
     cb = fig.colorbar(sm_obj, cax=cax, orientation="horizontal")
-    cb.set_label("Bootstrap Ratio (threshold |BSR| ≥ 1.96; Blue = BD pole lower, Red = ADHD pole lower)", fontsize=8.0)
+    cb.set_label("Bootstrap Ratio (threshold |BSR| ≥ 1.96; Blue = BD pole thinner/lower, Red = ADHD pole smaller/lower)", fontsize=7.9)
 
     out = os.path.join(FIG_DIR, "Figure2_structural_differentiation.png")
     fig.savefig(out, dpi=300, facecolor="white")
@@ -442,13 +480,14 @@ def make_figure3():
 
 
 def make_figure4():
-    """SIGNATURE FIGURE 4: Shared N=71 (+101 HC) 2D Space w/ 95% Boot Ellipses, LCGO Means, & Multi-Level Profile."""
+    """SIGNATURE FIGURE 4: Shared N=71 (+101 HC) 2D Space (Vertex CT+SA x rsFC) w/ 95% Boot Ellipses."""
     from matplotlib.patches import Ellipse
     coords = pd.read_csv(os.path.join(REV_DIR, "p1_lcgo_2d_coords_n172.csv"))
+    vl = pd.read_csv(os.path.join(VX_DIR, "vertex_sbm_lcgo_scores_n265.csv"))
     sc = pd.read_csv(os.path.join(DATA_DIR, "structural_cohort.csv"))
 
-    # Use ONLY complete identical N=172 rows (N=71 ADHD+BD + 101 HC) for Panel A & Panel B1
-    m172 = coords.dropna(subset=["LCGO_Morph_Diff_z", "LCGO_rsFC_Clin8_Act_z"]).copy()
+    coords = coords.merge(vl[["participant_id", "Vertex_LCGO_Diff_z"]], on="participant_id", how="left")
+    m172 = coords.dropna(subset=["Vertex_LCGO_Diff_z", "LCGO_rsFC_Clin8_Act_z"]).copy()
 
     fig = plt.figure(figsize=(17.6, 6.0), facecolor="white")
     gs = gridspec.GridSpec(1, 3, width_ratios=[1.24, 1.06, 1.24], wspace=0.31,
@@ -457,26 +496,25 @@ def make_figure4():
     # --- Panel A: Shared N=71 (+101 HC) 2D Scatter with 95% Bootstrap Confidence Ellipses ---
     axA = fig.add_subplot(gs[0, 0])
     hc = m172[m172["scid_group5"] == "CONTROL"]
-    axA.scatter(hc["LCGO_Morph_Diff_z"], hc["LCGO_rsFC_Clin8_Act_z"], c="#C7CCD1", s=20, alpha=0.45,
+    axA.scatter(hc["Vertex_LCGO_Diff_z"], hc["LCGO_rsFC_Clin8_Act_z"], c="#C7CCD1", s=20, alpha=0.45,
                 edgecolors="none", label="HC (n=101, projected)", zorder=1)
     rng_el = np.random.default_rng(42)
     chi2_95 = 5.9914645
     for g in ["ADHD", "BP-only", "BP+ADHD"]:
         sub = m172[m172["scid_group5"] == g]
-        xv, yv = sub["LCGO_Morph_Diff_z"].to_numpy(), sub["LCGO_rsFC_Clin8_Act_z"].to_numpy()
+        xv, yv = sub["Vertex_LCGO_Diff_z"].to_numpy(), sub["LCGO_rsFC_Clin8_Act_z"].to_numpy()
         if g != "BP+ADHD":
             axA.scatter(xv, yv, c=GROUP5_COLORS[g], s=42, marker="o", alpha=0.78,
                         edgecolors="white", lw=0.6, label=f"{GROUP5_DISP[g]} (n={len(sub)})", zorder=3)
         else:
             sc_cur = sub[sub["scid_adhd_status"] == "Current"]
             sc_pst = sub[sub["scid_adhd_status"] == "Past"]
-            axA.scatter(sc_cur["LCGO_Morph_Diff_z"], sc_cur["LCGO_rsFC_Clin8_Act_z"],
+            axA.scatter(sc_cur["Vertex_LCGO_Diff_z"], sc_cur["LCGO_rsFC_Clin8_Act_z"],
                         c=GROUP5_COLORS[g], s=68, marker="D", alpha=0.90,
                         edgecolors="white", lw=0.7, label=f"BD+ADHD Current (n={len(sc_cur)})", zorder=4)
-            axA.scatter(sc_pst["LCGO_Morph_Diff_z"], sc_pst["LCGO_rsFC_Clin8_Act_z"],
+            axA.scatter(sc_pst["Vertex_LCGO_Diff_z"], sc_pst["LCGO_rsFC_Clin8_Act_z"],
                         facecolors="white", edgecolors=GROUP5_COLORS[g], s=66, marker="D", lw=1.7,
                         label=f"BD+ADHD Past (n={len(sc_pst)})", zorder=4)
-        # 2,000-draw bivariate bootstrap 95% confidence ellipse for group centroid
         n_g = len(xv)
         bm = np.empty((2000, 2))
         for b in range(2000):
@@ -497,23 +535,25 @@ def make_figure4():
         axA.scatter([mx], [my], s=115, marker="o" if g != "BP+ADHD" else "D",
                     color=GROUP5_COLORS[g], edgecolors="black", linewidths=1.5, zorder=6)
 
-    pts = {g: (m172.loc[m172["scid_group5"] == g, "LCGO_Morph_Diff_z"].mean(),
+    pts = {g: (m172.loc[m172["scid_group5"] == g, "Vertex_LCGO_Diff_z"].mean(),
                m172.loc[m172["scid_group5"] == g, "LCGO_rsFC_Clin8_Act_z"].mean()) for g in ["ADHD", "BP-only", "BP+ADHD"]}
     axA.plot([pts["ADHD"][0], pts["BP-only"][0]], [pts["ADHD"][1], pts["BP-only"][1]], color="#333333", ls="--", lw=1.0, zorder=2)
     axA.plot([pts["ADHD"][0], pts["BP+ADHD"][0]], [pts["ADHD"][1], pts["BP+ADHD"][1]], color="#D55E00", ls=":", lw=1.1, zorder=2)
     axA.plot([pts["BP-only"][0], pts["BP+ADHD"][0]], [pts["BP-only"][1], pts["BP+ADHD"][1]], color="#D55E00", ls=":", lw=1.1, zorder=2)
     axA.axhline(0, color="#AAAAAA", lw=0.7); axA.axvline(0, color="#AAAAAA", lw=0.7)
     ov71 = m172[m172["scid_group5"].isin(["ADHD", "BP-only", "BP+ADHD"])]
-    r71, p71 = stats.pearsonr(ov71["LCGO_Morph_Diff_z"], ov71["LCGO_rsFC_Clin8_Act_z"])
-    axA.text(0.03, 0.96, f"ADHD+BD (N=71):\nr = {r71:+.3f}, p = {p71:.3f}\n95% CI [−0.218, +0.248]",
+    r71, p71 = stats.pearsonr(ov71["Vertex_LCGO_Diff_z"], ov71["LCGO_rsFC_Clin8_Act_z"])
+    z_r = np.arctanh(r71); se_z = 1.0 / np.sqrt(len(ov71) - 3)
+    ci_lo, ci_hi = float(np.tanh(z_r - 1.959964 * se_z)), float(np.tanh(z_r + 1.959964 * se_z))
+    axA.text(0.03, 0.96, f"ADHD+BD (N=71):\nr = {r71:+.3f}, p = {p71:.3f}\n95% CI [{ci_lo:+.3f}, {ci_hi:+.3f}]",
              transform=axA.transAxes, ha="left", va="top", fontsize=7.3,
              bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="#CCCCCC", alpha=0.92))
-    axA.set_xlabel("X: Structural Differentiation (LCGO z)\n← ADHD pole          BD-only pole →")
+    axA.set_xlabel("X: Vertex CT+SA Differentiation (LCGO z)\n← ADHD pole          BD-only pole →")
     axA.set_ylabel("Y: Activation-Related Connectivity (LCGO z)\n← Lower / Retarded      Higher / Activated →")
     axA.set_title("A. Shared N=71 (+101 HC) Space & 95% Boot Ellipses")
     axA.legend(loc="lower right", fontsize=6.8, frameon=True, facecolor="white", edgecolor="#DDDDDD")
 
-    # --- Panel B: Shared N=71 Morphology & Full N=199 Functional Activation LCGO Means ---
+    # --- Panel B: Shared N=71 Vertex CT+SA & Full N=199 Functional Activation LCGO Means ---
     gsB = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=gs[0, 1], hspace=0.50)
     rng_ci = np.random.default_rng(42)
     def boot_ci(vals):
@@ -524,18 +564,17 @@ def make_figure4():
     gord1 = ["ADHD", "BP+ADHD", "BP-only", "CONTROL"]
     mus1, los1, his1, ns1 = [], [], [], []
     for g in gord1:
-        v = m172.loc[m172["scid_group5"] == g, "LCGO_Morph_Diff_z"].to_numpy()
+        v = m172.loc[m172["scid_group5"] == g, "Vertex_LCGO_Diff_z"].to_numpy()
         mu, lo, hi = boot_ci(v)
         mus1.append(mu); los1.append(mu - lo); his1.append(hi - mu); ns1.append(len(v))
     x1 = np.arange(len(gord1))
     axB1.bar(x1, mus1, color=[GROUP5_COLORS[g] for g in gord1], alpha=0.85, width=0.58, edgecolor="white")
     axB1.errorbar(x1, mus1, yerr=[los1, his1], fmt="none", ecolor="#111111", elinewidth=1.1, capsize=3)
-    c_m = m172.loc[(m172["scid_group5"] == "BP+ADHD") & (m172["scid_adhd_status"] == "Current"), "LCGO_Morph_Diff_z"].mean()
-    p_m = m172.loc[(m172["scid_group5"] == "BP+ADHD") & (m172["scid_adhd_status"] == "Past"), "LCGO_Morph_Diff_z"].mean()
-    lcgo_res = pd.read_csv(os.path.join(REV_DIR, "p1_lcgo_results.csv"))
-    lcgo_m_row = lcgo_res[lcgo_res["experiment"] == "LCGO_A1_Morph_Diff"].iloc[0]
-    full_t1_n = int(lcgo_m_row["BP+ADHD_n"])
-    full_t1_mean = float(lcgo_m_row["BP+ADHD_mean"])
+    c_m = m172.loc[(m172["scid_group5"] == "BP+ADHD") & (m172["scid_adhd_status"] == "Current"), "Vertex_LCGO_Diff_z"].mean()
+    p_m = m172.loc[(m172["scid_group5"] == "BP+ADHD") & (m172["scid_adhd_status"] == "Past"), "Vertex_LCGO_Diff_z"].mean()
+    full_t1_vals = vl.loc[vl["scid_group5"] == "BP+ADHD", "Vertex_LCGO_Diff_z"].dropna()
+    full_t1_n = int(len(full_t1_vals))
+    full_t1_mean = float(full_t1_vals.mean())
     axB1.scatter(1 - 0.13, c_m, color="black", marker="^", s=34, zorder=6, label="Current (n=9)")
     axB1.scatter(1 + 0.13, p_m, color="white", edgecolors="black", marker="s", s=32, zorder=6, label="Past (n=3)")
     axB1.plot([1 - 0.24, 1 + 0.24], [full_t1_mean, full_t1_mean], color="#900C3F", ls="--", lw=1.1, zorder=6)
@@ -544,7 +583,7 @@ def make_figure4():
     axB1.axhline(0, color="black", lw=0.7)
     axB1.set_xticks(x1); axB1.set_xticklabels([f"{GROUP5_DISP[g]}\n({n})" for g, n in zip(gord1, ns1)], fontsize=7.5)
     axB1.set_ylim(-1.02, 0.94); axB1.set_ylabel("LCGO z-score")
-    axB1.set_title("B1. Morph. Diff. (Shared N=71; p_cv=0.0010)", fontsize=8.6)
+    axB1.set_title("B1. Vertex CT+SA Morph. (Shared N=71; p_cv=0.0008)", fontsize=8.4)
     axB1.legend(loc="lower right", fontsize=6.1, ncol=1, handletextpad=0.4, borderaxespad=0.3,
                 frameon=True, facecolor="white", framealpha=0.88, edgecolor="none")
 
@@ -579,7 +618,7 @@ def make_figure4():
             zs.append((v - np.nanmean(v)) / (np.nanstd(v) + 1e-12))
         sc3[cname] = np.nanmean(np.column_stack(zs), axis=1)
 
-    levels = ["ADHD\nSymptoms", "Affective &\nImpulsive", "Morph.\nDiff.", "Act.-Rel.\nrsFC"]
+    levels = ["ADHD\nSymptoms", "Affective &\nImpulsive", "Vertex\nMorph.", "Act.-Rel.\nrsFC"]
     xl = np.arange(len(levels))
     offsets = {"ADHD": -0.18, "BP-only": 0.0, "BP+ADHD": +0.18}
     markers = {"ADHD": "o", "BP-only": "s", "BP+ADHD": "D"}
@@ -587,7 +626,7 @@ def make_figure4():
         vals_l = [
             sc3.loc[sc3["scid_group5"] == g, "comp_adhd"].dropna().to_numpy(),
             sc3.loc[sc3["scid_group5"] == g, "comp_aff"].dropna().to_numpy(),
-            ov71.loc[ov71["scid_group5"] == g, "LCGO_Morph_Diff_z"].to_numpy(),
+            ov71.loc[ov71["scid_group5"] == g, "Vertex_LCGO_Diff_z"].to_numpy(),
             ov71.loc[ov71["scid_group5"] == g, "LCGO_rsFC_Clin8_Act_z"].to_numpy(),
         ]
         mus = [v.mean() for v in vals_l]
