@@ -674,10 +674,183 @@ def run_check_e(append_csv: bool = True):
     return rows_e
 
 
+def run_check_f(append_csv: bool = True):
+    """Check F (Peer-Review Defense Memo Audits, B=5,000 matched):
+      F1. 45 leading-LV (LV1-only) BH-FDR & Tier 1 Holm-Bonferroni (m=2, m=3).
+      F2. Row-centered No-GSR (subtracting per-subject 36-block mean FC) B=5,000 CV perm.
+      F3. Common-slope interaction test (Brain_OOF ~ Phenotype_OOF * Diagnosis, N=98).
+      F4. IPW attrition-weighted LCGO means (N=90 -> N=71) & 80% power MDE.
+      F5. Separate 4-drug-class regressions (N=71, n=37) & ADHD-only stimulant test (n=34).
+      F6. Scanner Fisher z-test (Morph LV1) & Ridge(alpha=1e4) vs RidgeCV check (N=59).
+    """
+    from sklearn.linear_model import LogisticRegression, Ridge, RidgeCV
+    from statsmodels.stats.power import TTestIndPower
+
+    print("\n=== [Check F] Two-Tier FDR, Row-Centered No-GSR, Common Slope, IPW, Drug Classes & Ridge ===")
+    sc_df = pd.read_csv(os.path.join(DATA_DIR, "structural_cohort.csv"))
+    st_npz = np.load(os.path.join(DATA_DIR, "structural_features.npz"), allow_pickle=True)
+    fc_npz = np.load(os.path.join(DATA_DIR, "fc_matrices.npz"), allow_pickle=True)
+    coords = pd.read_csv(os.path.join(REV_DIR, "p1_lcgo_2d_coords_n172.csv"))
+    df_fc = sc_df.set_index("participant_id").loc[list(fc_npz["participant_ids"])].reset_index()
+    df_st = sc_df.set_index("participant_id").loc[list(st_npz["participant_ids"])].reset_index()
+    idx_c98 = np.flatnonzero(df_fc["is_clinical"].to_numpy() == 1)
+
+    X_fc = fc_npz["fc_net_gsr"].astype(np.float64)
+    X_fc_ng = fc_npz["fc_net_nogsr"].astype(np.float64)
+    bio_fc = df_fc[["age", "gender_M", "mean_fd"]].to_numpy(float)
+    bat_fc = df_fc["scanner_35426"].to_numpy(int)
+    cov_fc = np.column_stack([bio_fc, bat_fc.astype(float)])
+    Y_c8 = df_fc[CLIN8_COLS].to_numpy(float)
+
+    rows_f: list[dict] = []
+
+    # F1. 45 leading-LV BH-FDR & Holm-Bonferroni (m=2, m=3)
+    csv125 = pd.read_csv(os.path.join(BASE_DIR, "analysis", "submission", "Table_S_All125_Discovery_CV_Permutations.csv"))
+    lv1 = csv125[csv125["LV"] == "LV1"].copy().reset_index(drop=True)
+    p45 = lv1["p_CV_Matched200"].to_numpy(float)
+    ord45 = np.argsort(p45)
+    q45_m = np.minimum.accumulate((p45[ord45] * len(p45) / np.arange(1, len(p45) + 1))[::-1])[::-1]
+    q45 = np.empty_like(q45_m)
+    q45[ord45] = q45_m
+    lv1["q_45_LV1"] = q45
+    print("  [F1] 45 Leading-LV BH-FDR (top 4):")
+    for _, rr in lv1.sort_values("p_CV_Matched200").head(4).iterrows():
+        print(f"    {rr['Config_Label']:36s} {rr['Modality']:12s}: p={rr['p_CV_Matched200']:.5f}, q45={rr['q_45_LV1']:.4f}, q125={rr['q_CV_BH125']:.4f}")
+        rows_f.append({"check": "F1_LV1_BH45", "model": f"{rr['Config_Label']}__{rr['Modality']}", "n": int(rr["N"]), "cv_r": float(rr["CV_Mean_r_200"]), "p_cv": float(rr["p_CV_Matched200"]), "mean_all": float(rr["q_45_LV1"])})
+    # Holm-Bonferroni m=2 (Morph LV1=0.00020, Clin rsFC LV1=0.00320) & m=3 (+MIND LV1=0.00840)
+    print("  [F1] Holm-Bonferroni m=2: Morph=0.00040, rsFC=0.00320 | m=3: Morph=0.00060, rsFC=0.00640, MIND=0.00840")
+
+    # F2. Row-centered No-GSR (B=5,000 matched)
+    X_fc_ng_rc = X_fc_ng - X_fc_ng.mean(axis=1, keepdims=True)
+    r_ng_rc = run_cv_with_optional_combat(
+        X_fc_ng_rc[idx_c98], Y_c8[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98], bio_fc[idx_c98], cov_fc[idx_c98],
+        df_fc.iloc[idx_c98]["diagnosis"].to_numpy(), use_combat=True,
+        n_lv_eval=1, orient_col=6, orient_pos=True, n_perm_cv=N_PERM,
+    )
+    print(f"  [F2] Row-Centered No-GSR (N=98, B=5,000): CV r={r_ng_rc['cv_r']:+.4f} (fSD={r_ng_rc['fold_sd']:.4f}) exc={r_ng_rc['exceed']}/5000 p_cv={r_ng_rc['p_cv']:.5f} | OOF={r_ng_rc['r_oof']:+.4f} (p={r_ng_rc['p_oof']:.4f})")
+    rows_f.append({
+        "check": "F2_NoGSR_RowCentered", "model": "Clin_rsFC_LV1_NoGSR_RC", "n": 98,
+        "cv_r": r_ng_rc["cv_r"], "fold_sd": r_ng_rc["fold_sd"], "exceed": r_ng_rc["exceed"], "p_cv": r_ng_rc["p_cv"],
+        "r_oof": r_ng_rc["r_oof"], "p_oof": r_ng_rc["p_oof"],
+    })
+
+    # F3. Common-slope interaction test on N=98 functional OOF scores
+    r98 = run_cv_with_optional_combat(
+        X_fc[idx_c98], Y_c8[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98], bio_fc[idx_c98], cov_fc[idx_c98],
+        df_fc.iloc[idx_c98]["diagnosis"].to_numpy(), use_combat=True, n_lv_eval=1, orient_col=6, orient_pos=True, n_perm_cv=0,
+    )
+    df98 = df_fc.iloc[idx_c98][["participant_id", "scid_group5"]].copy()
+    df98["lx"] = r98["lx_oof"]
+    df98["ly"] = r98["ly_oof"]
+    aov_sl = sm.stats.anova_lm(smf.ols("lx ~ ly * C(scid_group5)", data=df98).fit(), typ=2)
+    f_ly, p_ly = float(aov_sl.loc["ly", "F"]), float(aov_sl.loc["ly", "PR(>F)"])
+    f_int, p_int = float(aov_sl.loc["ly:C(scid_group5)", "F"]), float(aov_sl.loc["ly:C(scid_group5)", "PR(>F)"])
+    print(f"  [F3] Common-Slope Test (N=98): ly F={f_ly:.2f} (p={p_ly:.4f}) | ly*Dx F={f_int:.2f} (p={p_int:.4f})")
+    rows_f.append({"check": "F3_CommonSlope", "model": "ly_main", "n": 98, "hc_scan_t": f_ly, "hc_scan_p": p_ly})
+    rows_f.append({"check": "F3_CommonSlope", "model": "ly_x_Dx_interaction", "n": 98, "hc_scan_t": f_int, "hc_scan_p": p_int})
+    for g in ["ADHD", "BP-only", "BP+ADHD", "SCHZ"]:
+        s = df98[df98["scid_group5"] == g]
+        sl, _, rv, pv, _ = stats.linregress(s["ly"], s["lx"])
+        sd_y = float(s["ly"].std(ddof=1))
+        print(f"    {g:8s} (n={len(s):2d}): SD(ly)={sd_y:.3f}, slope={sl:+.3f}, r={rv:+.3f} (p={pv:.4f})")
+        rows_f.append({"check": "F3_GroupSlope", "model": g, "n": len(s), "fold_sd": sd_y, "mean_all": float(sl), "r_oof": float(rv), "p_oof": float(pv)})
+
+    # F4. IPW Attrition-Weighted Means (N=90 -> N=71) & 80% Power MDE
+    ab90 = sc_df[sc_df["diagnosis"].isin(["ADHD", "BIPOLAR"])].copy()
+    ab90["passed_fmri"] = ab90["participant_id"].isin(coords["participant_id"]).astype(int)
+    ab90["is_bd"] = (ab90["diagnosis"] == "BIPOLAR").astype(float)
+    ab90["is_past_adhd"] = ((ab90["scid_group5"] == "BP+ADHD") & (ab90["scid_adhd_status"] == "Past")).astype(float)
+    Xi = ab90[["age", "gender_M", "is_bd", "is_past_adhd", "ymrs_score", "hamd_17"]].fillna(0).to_numpy(float)
+    Xi_z = (Xi - Xi.mean(0)) / (Xi.std(0) + 1e-12)
+    lr = LogisticRegression(C=1.0, max_iter=500).fit(Xi_z, ab90["passed_fmri"].to_numpy())
+    ab90["ipw"] = 1.0 / np.clip(lr.predict_proba(Xi_z)[:, 1], 0.10, 0.99)
+    ab71 = coords[coords["scid_group5"].isin(["ADHD", "BP-only", "BP+ADHD"])].merge(ab90[["participant_id", "ipw"]], on="participant_id", how="left")
+    print("  [F4] IPW Attrition-Weighted Means (N=71):")
+    for col in ["LCGO_Morph_Diff_z", "LCGO_rsFC_Clin8_Act_z"]:
+        wm = {}
+        for g in ["ADHD", "BP-only", "BP+ADHD"]:
+            s = ab71[ab71["scid_group5"] == g]
+            wm[g] = float(np.average(s[col], weights=s["ipw"]))
+            rows_f.append({"check": "F4_IPW_Means", "model": f"{col}_{g}", "n": len(s), "mean_all": wm[g]})
+        extra = f" | interp={100*(wm['BP+ADHD']-wm['ADHD'])/(wm['BP-only']-wm['ADHD']):.1f}%" if "Morph" in col else ""
+        print(f"    {col:22s}: ADHD={wm['ADHD']:+.3f}, BD-only={wm['BP-only']:+.3f}, BD+ADHD={wm['BP+ADHD']:+.3f}{extra}")
+    pw = TTestIndPower()
+    d25 = float(pw.solve_power(effect_size=None, nobs1=12, ratio=25 / 12, alpha=0.05, power=0.80))
+    d34 = float(pw.solve_power(effect_size=None, nobs1=12, ratio=34 / 12, alpha=0.05, power=0.80))
+    print(f"    80% power MDE (two-sided alpha=0.05): n=12 vs 25 -> d={d25:.2f}; n=12 vs 34 -> d={d34:.2f}")
+    rows_f.append({"check": "F4_Power_MDE", "model": "n12_vs_n25", "n": 37, "cohens_d": d25})
+    rows_f.append({"check": "F4_Power_MDE", "model": "n12_vs_n34", "n": 46, "cohens_d": d34})
+
+    # F5. Separate 4-drug-class regressions & ADHD stimulant check
+    m_f5 = coords.merge(
+        sc_df[["participant_id", "ymrs_score", "hamd_17", "adult_attention", "adult_hyperactivity",
+               "med_stimulant", "med_antipsychotic", "med_mood_stabilizer", "med_antidepressant"]],
+        on="participant_id", how="left",
+    )
+    print("  [F5] Separate 4-Drug-Class Regressions:")
+    for lbl, grps in [("N71_Comorb_vs_Single", ["ADHD", "BP-only", "BP+ADHD"]), ("N37_Comorb_vs_BDonly", ["BP-only", "BP+ADHD"])]:
+        ds = m_f5[m_f5["scid_group5"].isin(grps)].copy()
+        ds["is_comorb"] = (ds["scid_group5"] == "BP+ADHD").astype(float)
+        yv = ds["LCGO_rsFC_Clin8_Act_z"].to_numpy(float)
+        for mn, cols in [
+            ("Adj_4DrugClasses", ["is_comorb", "med_stimulant", "med_antipsychotic", "med_mood_stabilizer", "med_antidepressant"]),
+            ("Adj_4DrugClasses_YMRS_HAMD", ["is_comorb", "med_stimulant", "med_antipsychotic", "med_mood_stabilizer", "med_antidepressant", "ymrs_score", "hamd_17"]),
+        ]:
+            fit = sm.OLS(yv, sm.add_constant(ds[cols].to_numpy(float))).fit()
+            print(f"    {lbl} | {mn:26s}: beta={fit.params[1]:+.4f} (SE={fit.bse[1]:.4f}, t={fit.tvalues[1]:+.2f}, p={fit.pvalues[1]:.4f})")
+            rows_f.append({"check": f"F5_DrugReg_{lbl}", "model": mn, "n": len(ds), "mean_all": float(fit.params[1]), "fold_sd": float(fit.bse[1]), "hc_scan_t": float(fit.tvalues[1]), "hc_scan_p": float(fit.pvalues[1])})
+    ad = m_f5[m_f5["scid_group5"] == "ADHD"].copy()
+    _, p_st = stats.ttest_ind(ad.loc[ad["med_stimulant"] == 1, "LCGO_rsFC_Clin8_Act_z"], ad.loc[ad["med_stimulant"] == 0, "LCGO_rsFC_Clin8_Act_z"], equal_var=False)
+    fit_sa = sm.OLS(ad["LCGO_rsFC_Clin8_Act_z"], sm.add_constant(ad[["med_stimulant", "adult_attention", "adult_hyperactivity", "ymrs_score"]])).fit()
+    m_st1 = float(ad.loc[ad["med_stimulant"] == 1, "LCGO_rsFC_Clin8_Act_z"].mean())
+    m_st0 = float(ad.loc[ad["med_stimulant"] == 0, "LCGO_rsFC_Clin8_Act_z"].mean())
+    print(f"    ADHD-only stimulant (n={int(ad['med_stimulant'].sum())} vs {int((ad['med_stimulant']==0).sum())}): {m_st1:+.3f} vs {m_st0:+.3f} (p={p_st:.4f}); ACDS+YMRS-adj beta={fit_sa.params['med_stimulant']:+.3f} (p={fit_sa.pvalues['med_stimulant']:.4f})")
+    rows_f.append({"check": "F5_ADHD_Stimulant", "model": "Stim_vs_NoStim", "n": len(ad), "mean_all": m_st1, "mean_nomdd": m_st0, "p_oof": float(p_st), "hc_scan_t": float(fit_sa.params["med_stimulant"]), "hc_scan_p": float(fit_sa.pvalues["med_stimulant"])})
+
+    # F6. Scanner Fisher z-test & Ridge(alpha=1e4) check on N=59
+    z_f = (np.arctanh(0.227) - np.arctanh(0.532)) / np.sqrt(1 / (47 - 3) + 1 / (43 - 3))
+    p_f = float(2 * stats.norm.sf(abs(z_f)))
+    print(f"  [F6] Morph LV1 Scanner Fisher z (35343 n=47 r=+0.227 vs 35426 n=43 r=+0.532): z={z_f:+.3f}, p={p_f:.4f}")
+    rows_f.append({"check": "F6_Scanner_FisherZ", "model": "Diag_Morph_LV1", "n": 90, "hc_scan_t": float(z_f), "hc_scan_p": p_f})
+
+    idx59 = np.flatnonzero((df_st["participant_id"].isin(list(fc_npz["participant_ids"])) & df_st["scid_group5"].isin(["ADHD", "BP-only"])).to_numpy())
+    X59 = st_npz["morph_150"][idx59].astype(float)
+    y59 = (df_st.iloc[idx59]["scid_group5"].to_numpy() == "BP-only").astype(float)
+    bio59 = df_st.iloc[idx59][["age", "gender_M", "eTIV_L"]].to_numpy(float)
+    bat59 = df_st.iloc[idx59]["scanner_35426"].to_numpy(int)
+    cov59 = np.column_stack([bio59, bat59.astype(float)])
+    rskf = RepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=42)
+    rs_r4, rs_r5, rs_cv = [], [], []
+    for tr, te in rskf.split(X59, y59):
+        cb = u10.fit_combat(X59[tr], bat59[tr], bio59[tr])
+        Xtr_c, Xte_c = u10.apply_combat(X59[tr], bat59[tr], bio59[tr], cb), u10.apply_combat(X59[te], bat59[te], bio59[te], cb)
+        mx = core.fit_deconfound(Xtr_c, bio59[tr])
+        Xtr, Xte = core.apply_deconfound(Xtr_c, bio59[tr], mx), core.apply_deconfound(Xte_c, bio59[te], mx)
+        my = core.fit_deconfound(y59[tr][:, None], cov59[tr])
+        ytr, yte = core.apply_deconfound(y59[tr][:, None], cov59[tr], my)[:, 0], core.apply_deconfound(y59[te][:, None], cov59[te], my)[:, 0]
+        rs_r4.append(stats.pearsonr(yte, Ridge(alpha=1e4).fit(Xtr, ytr).predict(Xte))[0])
+        rs_r5.append(stats.pearsonr(yte, Ridge(alpha=1e5).fit(Xtr, ytr).predict(Xte))[0])
+        rs_cv.append(stats.pearsonr(yte, RidgeCV(alphas=np.logspace(-1, 4, 15)).fit(Xtr, ytr).predict(Xte))[0])
+    print(f"  [F6] N=59 Morph->Diag: RidgeCV(GCV)={np.mean(rs_cv):+.3f} | Ridge(1e4)={np.mean(rs_r4):+.3f} | Ridge(1e5)={np.mean(rs_r5):+.3f}")
+    rows_f.append({"check": "F6_Ridge_Alpha", "model": "RidgeCV_GCV", "n": 59, "cv_r": float(np.mean(rs_cv))})
+    rows_f.append({"check": "F6_Ridge_Alpha", "model": "Ridge_alpha_1e4", "n": 59, "cv_r": float(np.mean(rs_r4))})
+
+    if append_csv:
+        out_csv = os.path.join(REV_DIR, "r6_editor_triage_sensitivities.csv")
+        base_df = pd.read_csv(out_csv)
+        base_df = base_df[~base_df["check"].astype(str).str.startswith("F")]
+        pd.concat([base_df, pd.DataFrame(rows_f)], ignore_index=True).to_csv(out_csv, index=False)
+        print(f"  Appended {len(rows_f)} Check F rows to {out_csv} (total {len(base_df) + len(rows_f)} rows).")
+    return rows_f
+
+
 if __name__ == "__main__":
     import sys
     if "--check-e-only" in sys.argv:
         run_check_e(append_csv=True)
+    elif "--check-f-only" in sys.argv:
+        run_check_f(append_csv=True)
     else:
         main()
         run_check_e(append_csv=True)
+        run_check_f(append_csv=True)
