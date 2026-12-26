@@ -5,7 +5,7 @@ Zero internal code identifiers (no T1_AB2_AB, T2_Clin8, LCGO_A1, Morph_150, ymrs
   - Figure1_cohort_and_clinical.png
   - Figure2_structural_differentiation.png
   - Figure3_functional_activation_and_within_dx.png
-  - Figure4_comorbid_2d_space_and_specificity.png
+  - Figure4_comorbid_2d_space_and_profile.png
 """
 from __future__ import annotations
 
@@ -32,7 +32,6 @@ u11 = load_src_module("u11", "08_brain_surface_utils.py")
 
 warnings.filterwarnings("ignore")
 
-# BASE_DIR imported from paths.py
 DATA_DIR = os.path.join(BASE_DIR, "analysis", "data")
 U_DATA = os.path.join(BASE_DIR, "analysis", "unified", "data")
 U_TABLES = os.path.join(BASE_DIR, "analysis", "unified", "tables")
@@ -132,9 +131,9 @@ def make_figure1():
     audit_df = pd.read_csv(os.path.join(REV_DIR, "p0_scid_mdd_audit.csv"))
     sc = pd.read_csv(os.path.join(DATA_DIR, "structural_cohort.csv"))
 
-    fig = plt.figure(figsize=(16.8, 6.2), facecolor="white")
+    fig = plt.figure(figsize=(16.8, 5.8), facecolor="white")
     gs = gridspec.GridSpec(1, 3, width_ratios=[1.0, 1.08, 1.48], wspace=0.34,
-                           left=0.055, right=0.92, top=0.91, bottom=0.21)
+                           left=0.055, right=0.92, top=0.91, bottom=0.16)
 
     # Panel A: Recorded lifetime ADHD inside recruitment groups
     axA = fig.add_subplot(gs[0, 0])
@@ -151,16 +150,14 @@ def make_figure1():
     b1 = axA.bar(x - w/2, t1_pct, w, color="#1F77B4", label="T1w MRI (N=265)")
     b2 = axA.bar(x + w/2, fc_pct, w, color="#D55E00", label="rs-fMRI QC (N=199)")
     for rect, lb in zip(b1, t1_lbl):
-        axA.text(rect.get_x() + rect.get_width()/2, rect.get_height() + 2.0, lb, ha="center", va="bottom", fontsize=6.9)
+        axA.text(rect.get_x() + rect.get_width()/2 - 0.02, rect.get_height() + 2.0, lb, ha="center", va="bottom", fontsize=6.4)
     for rect, lb in zip(b2, fc_lbl):
-        axA.text(rect.get_x() + rect.get_width()/2, rect.get_height() + 2.0, lb, ha="center", va="bottom", fontsize=6.9)
+        axA.text(rect.get_x() + rect.get_width()/2 + 0.02, rect.get_height() + 2.0, lb, ha="center", va="bottom", fontsize=6.4)
     axA.set_xticks(x); axA.set_xticklabels(xl)
     axA.set_ylim(0, 118)
     axA.set_ylabel("Recorded Lifetime ADHD (%)")
     axA.set_title("A. Recorded Lifetime ADHD by Group")
     axA.legend(loc="upper right", fontsize=7.6)
-    axA.text(0.5, -0.19, "BD+ADHD: 11 current / 7 past (T1w); 9 / 3 (fMRI)\nSCHZ: all past ADHD codes (status=2)",
-             ha="center", va="top", transform=axA.transAxes, fontsize=7.0, color="#444444")
 
     # Panel B: Clinical concordance (ACDS Attention, ACDS Hyperactivity, ASRS across ADHD/BD status)
     axB = fig.add_subplot(gs[0, 1])
@@ -188,8 +185,6 @@ def make_figure1():
     axB.set_ylabel("Mean Score (± 1 SE)")
     axB.set_title("B. ADHD Symptom Concordance")
     axB.legend(loc="upper right", fontsize=7.0)
-    axB.text(0.5, -0.22, "Current BD+ADHD matches or exceeds ADHD-only;\npast BD+ADHD lies between current and BD-only.",
-             ha="center", va="top", transform=axB.transAxes, fontsize=7.0, color="#444444")
 
     # Panel C: Standardized clinical & self-report heatmap across 5 groups (T1w N=265)
     axC = fig.add_subplot(gs[0, 2])
@@ -230,8 +225,6 @@ def make_figure1():
     cb = plt.colorbar(im, ax=axC, fraction=0.032, pad=0.025)
     cb.set_label("Group Mean (z-score)")
     axC.set_title("C. Clinical & Self-Report Profiles (T1w N=265)")
-    axC.text(0.5, -0.26, "*Clinician-rated scales assessed in patient groups only (n=140).",
-             ha="center", va="top", transform=axC.transAxes, fontsize=7.0, color="#444444")
 
     out = os.path.join(FIG_DIR, "Figure1_cohort_and_clinical.png")
     fig.savefig(out, dpi=300, facecolor="white")
@@ -253,14 +246,14 @@ def make_figure2():
     sa_vec = np.array([bsr_morph[m150_labels.index(f"SA_{r}")] for r in roi68])
     md_vec = np.array(bsr_mind[:68])
 
-    fig = plt.figure(figsize=(17.4, 10.2), facecolor="white")
-    gs = gridspec.GridSpec(3, 5, width_ratios=[1, 1, 1, 1, 1.48], hspace=0.28, wspace=0.06,
-                           left=0.032, right=0.975, top=0.945, bottom=0.08)
+    fig = plt.figure(figsize=(17.8, 10.2), facecolor="white")
+    gs = gridspec.GridSpec(3, 5, width_ratios=[1, 1, 1, 1, 1.72], hspace=0.28, wspace=0.06,
+                           left=0.032, right=0.975, top=0.935, bottom=0.08)
 
     row_specs = [
         ("Cortical Thickness\n(Morphometry LV1)", ct_vec, 4.8),
         ("Surface Area\n(Morphometry LV1)", sa_vec, 5.3),
-        ("MIND Nodal Degree\n(CV r=+0.281, p=0.0084,\nq=0.105)", md_vec, 4.3),
+        ("MIND Nodal Degree\n(r=+0.281, p=0.0084,\nq_45=0.054, q_125=0.105)", md_vec, 4.3),
     ]
     views = [("lh", "lateral", "L Lateral"), ("lh", "medial", "L Medial"),
              ("rh", "medial", "R Medial"), ("rh", "lateral", "R Lateral")]
@@ -286,13 +279,13 @@ def make_figure2():
     yp = np.arange(len(vals_m))
     ax_bar.barh(yp, vals_m, color=["#C0392B" if v > 0 else "#2471A3" for v in vals_m], alpha=0.9, height=0.72)
     ax_bar.axvline(0, color="black", lw=0.8)
-    ax_bar.axvline(2.5, color="#888888", lw=0.7, ls="--")
-    ax_bar.axvline(-2.5, color="#888888", lw=0.7, ls="--")
-    ax_bar.set_yticks(yp); ax_bar.set_yticklabels(lbls_m, fontsize=7.0)
-    ax_bar.set_xlabel("Bootstrap Ratio (BSR)\n(Blue: lower in BD | Red: lower in ADHD)")
-    ax_bar.set_title("Top Morphometric Features\n(N=90; CV r=+0.387, p=0.0002, q=0.025)", fontsize=8.9, pad=6)
+    ax_bar.axvline(1.96, color="#666666", lw=0.8, ls="--")
+    ax_bar.axvline(-1.96, color="#666666", lw=0.8, ls="--")
+    ax_bar.set_yticks(yp); ax_bar.set_yticklabels(lbls_m, fontsize=8.6)
+    ax_bar.set_xlabel("Bootstrap Ratio (BSR; dashed: ±1.96)\n(Blue: lower in BD | Red: lower in ADHD)")
+    ax_bar.set_title("Top Morphometric Features\n(r=+0.387, p_Holm=0.0004, q_45=0.009, q_125=0.025)", fontsize=8.3, pad=6)
     pos_b = ax_bar.get_position()
-    ax_bar.set_position([pos_b.x0 + 0.068, pos_b.y0 + 0.02, pos_b.width - 0.068, pos_b.height - 0.035])
+    ax_bar.set_position([pos_b.x0 + 0.082, pos_b.y0 + 0.02, pos_b.width - 0.082, pos_b.height - 0.035])
 
     ax_md = fig.add_subplot(gs[2, 4])
     ord_d = np.argsort(np.abs(md_vec))[::-1][:8][::-1]
@@ -301,12 +294,12 @@ def make_figure2():
     yp_d = np.arange(len(vals_d))
     ax_md.barh(yp_d, vals_d, color=["#C0392B" if v > 0 else "#2471A3" for v in vals_d], alpha=0.9, height=0.70)
     ax_md.axvline(0, color="black", lw=0.8)
-    ax_md.axvline(2.5, color="#888888", lw=0.7, ls="--")
-    ax_md.set_yticks(yp_d); ax_md.set_yticklabels(lbls_d, fontsize=7.0)
-    ax_md.set_xlabel("BSR (+: lower MIND degree in ADHD)")
-    ax_md.set_title("Top MIND Nodal Degree Hubs\n(N=90; CV r=+0.281, p=0.0084, q=0.105)", fontsize=8.9, pad=5)
+    ax_md.axvline(1.96, color="#666666", lw=0.8, ls="--")
+    ax_md.set_yticks(yp_d); ax_md.set_yticklabels(lbls_d, fontsize=8.6)
+    ax_md.set_xlabel("BSR (+: lower MIND degree in ADHD; dashed: +1.96)")
+    ax_md.set_title("Top MIND Nodal Degree Hubs\n(r=+0.281, p=0.0084, q_45=0.054, q_125=0.105)", fontsize=8.3, pad=5)
     pos_d = ax_md.get_position()
-    ax_md.set_position([pos_d.x0 + 0.068, pos_d.y0, pos_d.width - 0.068, pos_d.height - 0.022])
+    ax_md.set_position([pos_d.x0 + 0.082, pos_d.y0, pos_d.width - 0.082, pos_d.height - 0.022])
 
     cax = fig.add_axes([0.14, 0.044, 0.44, 0.018])
     sm_obj = plt.cm.ScalarMappable(cmap="RdBu_r", norm=plt.Normalize(vmin=-5.0, vmax=5.0))
@@ -353,7 +346,7 @@ def make_figure3():
                          fontweight="bold", color="white" if abs(v) > 2.3 else "#111111")
     cb = plt.colorbar(im, ax=axA, fraction=0.044, pad=0.025)
     cb.set_label("Network BSR (LV1 sign-only)")
-    axA.set_title("A. 8×8 Network Connectivity BSR\n(N=98; CV r=+0.340, p=0.0032, q=0.067)", fontsize=9.3, pad=6)
+    axA.set_title("A. 8×8 Network Connectivity BSR\n(N=98; r=+0.340, p_Holm=0.0032, q_45=0.036, q_125=0.067)", fontsize=8.8, pad=6)
 
     # Panel B: BLOCK 1 Within-Diagnosis Covariance & OOF Correlations!
     gsB = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=gs[0, 1], height_ratios=[0.30, 1.0], hspace=0.52)
@@ -363,7 +356,7 @@ def make_figure3():
     axB_top.barh([0], [w_pct], color="#2E86AB", height=0.58, label=f"Within-diagnosis ({w_pct:.1f}%)")
     axB_top.barh([0], [b_pct], left=[w_pct], color="#E07A5F", height=0.58, label=f"Between-diagnosis ({b_pct:.1f}%)")
     axB_top.text(w_pct/2, 0, f"Within: {w_pct:.1f}% (df=94)", ha="center", va="center", color="white", fontsize=8.0, fontweight="bold")
-    axB_top.text(w_pct + b_pct/2, 0, f"{b_pct:.1f}%", ha="center", va="center", color="white", fontsize=7.6, fontweight="bold")
+    axB_top.text(w_pct + b_pct/2, 0, f"{b_pct:.1f}% (df=3)", ha="center", va="center", color="white", fontsize=7.4, fontweight="bold")
     axB_top.set_xlim(0, 100); axB_top.set_yticks([])
     axB_top.set_xlabel("Share of Total Cross-Covariance (%)")
     axB_top.set_title(f"B. Within- vs. Between-Diagnosis Preservation (|cos u|={wd_r5['cos_u']:.3f}, |cos v|={wd_r5['cos_v']:.3f})")
@@ -440,7 +433,7 @@ def make_figure3():
         "YMRS-adj. BPRS 16+18: r=−0.217 (p=0.032)"
     )
     axD.text(0.98, 0.04, note_d, transform=axD.transAxes, ha="right", va="bottom",
-             fontsize=6.9, bbox=dict(boxstyle="round,pad=0.35", fc="#F8F9FA", ec="#CCCCCC", alpha=0.95))
+             fontsize=8.0, bbox=dict(boxstyle="round,pad=0.38", fc="#F8F9FA", ec="#CCCCCC", alpha=0.95))
 
     out = os.path.join(FIG_DIR, "Figure3_functional_activation_and_within_dx.png")
     fig.savefig(out, dpi=300, facecolor="white")
@@ -457,9 +450,9 @@ def make_figure4():
     # Use ONLY complete identical N=172 rows (N=71 ADHD+BD + 101 HC) for Panel A & Panel B1
     m172 = coords.dropna(subset=["LCGO_Morph_Diff_z", "LCGO_rsFC_Clin8_Act_z"]).copy()
 
-    fig = plt.figure(figsize=(17.6, 6.4), facecolor="white")
+    fig = plt.figure(figsize=(17.6, 6.0), facecolor="white")
     gs = gridspec.GridSpec(1, 3, width_ratios=[1.24, 1.06, 1.24], wspace=0.31,
-                           left=0.055, right=0.97, top=0.91, bottom=0.17)
+                           left=0.055, right=0.97, top=0.91, bottom=0.13)
 
     # --- Panel A: Shared N=71 (+101 HC) 2D Scatter with 95% Bootstrap Confidence Ellipses ---
     axA = fig.add_subplot(gs[0, 0])
@@ -609,10 +602,8 @@ def make_figure4():
     axC.set_ylabel("Standardized Group Mean (± 1 SE)")
     axC.set_title("C. Multi-Level Profile Across ADHD and BD (N=71)")
     axC.legend(loc="lower right", fontsize=7.6, frameon=True, facecolor="white", edgecolor="#DDDDDD")
-    axC.text(0.5, -0.17, "Identical shared cohort (N=71: 34 ADHD, 25 BD-only, 12 BD+ADHD) across all four levels.\nSymptoms: mean z of ACDS/ASRS and YMRS/HAM-D/BPRS Mania/BIS-11; Brain: LCGO z-scores.",
-             transform=axC.transAxes, ha="center", va="top", fontsize=6.5, color="#444444")
 
-    out = os.path.join(FIG_DIR, "Figure4_comorbid_2d_space_and_specificity.png")
+    out = os.path.join(FIG_DIR, "Figure4_comorbid_2d_space_and_profile.png")
     fig.savefig(out, dpi=300, facecolor="white")
     plt.close(fig)
     print(f"Saved {out}")
