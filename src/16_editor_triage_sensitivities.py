@@ -510,5 +510,174 @@ def main():
     print(f"\nSaved {out_csv} ({len(rows)} rows) | Elapsed: {time.time() - t0:.1f}s")
 
 
+def run_check_e(append_csv: bool = True):
+    """Check E (Peer-Review Defense Audits, B=5,000 matched):
+      E1. Global Signal SD (roi_timeseries_raw.npz) vs. activation score, motion, & symptoms (N=98).
+      E2. Stricter motion threshold (mean_fd <= 0.25 mm, N=87) for Clin_rsFC_LV1 & WithinDx_rsFC_LV1.
+      E3. Excluding 5 SCHZ participants with past ADHD codes from LCGO Functional (N=81 vs N=86).
+      E4. Acute mood state & medication stratification / adjustment on LCGO_rsFC_Clin8_Act_z.
+    """
+    print("\n=== [Check E] Motion/GS-SD, SCHZ-no-ADHD LCGO, and Acute Mood/Medication Audits (B=5,000) ===")
+    sc_df = pd.read_csv(os.path.join(DATA_DIR, "structural_cohort.csv"))
+    scid_raw = pd.read_csv(os.path.join(PHENO_DIR, "scid.tsv"), sep="\t")
+    dx_cols = [f"scid_dx{i}" for i in range(1, 9)]
+    scid_raw["any_adhd"] = scid_raw.apply(
+        lambda r: int(any("314" in str(r.get(c, "")) for c in dx_cols)), axis=1
+    )
+
+    fc_npz = np.load(os.path.join(DATA_DIR, "fc_matrices.npz"), allow_pickle=True)
+    ts_npz = np.load(os.path.join(DATA_DIR, "roi_timeseries_raw.npz"), allow_pickle=True)
+    df_fc = sc_df.set_index("participant_id").loc[list(fc_npz["participant_ids"])].reset_index()
+    df_fc = df_fc.merge(scid_raw[["participant_id", "any_adhd"]], on="participant_id", how="left")
+
+    X_fc = fc_npz["fc_net_gsr"].astype(np.float64)
+    bio_fc = df_fc[["age", "gender_M", "mean_fd"]].to_numpy(float)
+    bat_fc = df_fc["scanner_35426"].to_numpy(int)
+    cov_fc = np.column_stack([bio_fc, bat_fc.astype(float)])
+    Y_c8 = df_fc[CLIN8_COLS].to_numpy(float)
+    coords = pd.read_csv(os.path.join(REV_DIR, "p1_lcgo_2d_coords_n172.csv"))
+
+    rows_e: list[dict] = []
+
+    # E1. Global Signal SD correlations (Clinical N=98)
+    gs_ts = np.nanmean(ts_npz["timeseries"], axis=2)  # (199, 152)
+    gs_sd = np.nanstd(gs_ts, axis=1)
+    gs_map = dict(zip(list(ts_npz["participant_ids"]), gs_sd))
+    df_fc["gs_sd"] = df_fc["participant_id"].map(gs_map)
+    m_gs = df_fc.merge(
+        coords[["participant_id", "LCGO_rsFC_Clin8_Act_z", "med_any_psychotropic"]],
+        on="participant_id",
+        how="left",
+        suffixes=("", "_c"),
+    )
+    c98 = m_gs[m_gs["is_clinical"] == 1]
+    print("  [E1] Global Signal SD correlations (Clinical N=98):")
+    for col in ["mean_fd", "LCGO_rsFC_Clin8_Act_z", "ymrs_score", "bprs_mania", "bprs_negative", "hamd_17"]:
+        v = c98[["gs_sd", col]].dropna()
+        rr, pp = stats.pearsonr(v["gs_sd"], v[col])
+        print(f"    GS_SD vs {col:22s}: r={rr:+.4f}, p={pp:.4e}")
+        rows_e.append({"check": "E1_GS_SD_Corr", "model": f"GS_SD_vs_{col}", "n": len(v), "r_oof": float(rr), "p_oof": float(pp)})
+
+    # E2. Stricter motion threshold (mean_fd <= 0.25 mm, N=87) at B=5,000 matched
+    idx_fd25 = np.flatnonzero((df_fc["is_clinical"].to_numpy() == 1) & (df_fc["mean_fd"].to_numpy() <= 0.25))
+    g87 = df_fc.iloc[idx_fd25]["scid_group5"].to_numpy()
+    dums87 = np.column_stack([(g87 == g).astype(float) for g in ["ADHD", "BP-only", "BP+ADHD"]])
+    r_fd25 = run_cv_with_optional_combat(
+        X_fc[idx_fd25], Y_c8[idx_fd25], bat_fc[idx_fd25], bio_fc[idx_fd25], bio_fc[idx_fd25], cov_fc[idx_fd25],
+        df_fc.iloc[idx_fd25]["diagnosis"].to_numpy(), use_combat=True,
+        n_lv_eval=1, orient_col=6, orient_pos=True, n_perm_cv=N_PERM,
+    )
+    r_wd_fd25 = run_cv_with_optional_combat(
+        X_fc[idx_fd25], Y_c8[idx_fd25], bat_fc[idx_fd25], bio_fc[idx_fd25],
+        np.column_stack([bio_fc[idx_fd25], dums87]), np.column_stack([cov_fc[idx_fd25], dums87]),
+        g87, use_combat=True, n_lv_eval=1, orient_col=6, orient_pos=True, n_perm_cv=N_PERM, perm_within_groups=g87,
+    )
+    print(f"  [E2] Motion <= 0.25 mm (N={len(idx_fd25)}, B=5,000):")
+    print(f"    Clin_rsFC_LV1    : CV r={r_fd25['cv_r']:+.4f} (fSD={r_fd25['fold_sd']:.4f}) exc={r_fd25['exceed']}/5000 p_cv={r_fd25['p_cv']:.5f} | OOF={r_fd25['r_oof']:+.4f} (p={r_fd25['p_oof']:.4f})")
+    print(f"    WithinDx_rsFC_LV1: CV r={r_wd_fd25['cv_r']:+.4f} (fSD={r_wd_fd25['fold_sd']:.4f}) exc={r_wd_fd25['exceed']}/5000 p_cv={r_wd_fd25['p_cv']:.5f} | OOF={r_wd_fd25['r_oof']:+.4f} (p={r_wd_fd25['p_oof']:.4f})")
+    for lbl, rr in [("Clin_rsFC_LV1_FD025", r_fd25), ("WithinDx_rsFC_LV1_FD025", r_wd_fd25)]:
+        rows_e.append({
+            "check": "E2_Motion_FD025", "model": lbl, "n": len(idx_fd25),
+            "cv_r": rr["cv_r"], "fold_sd": rr["fold_sd"], "exceed": rr["exceed"], "p_cv": rr["p_cv"],
+            "r_oof": rr["r_oof"], "p_oof": rr["p_oof"],
+        })
+
+    # E3. LCGO Functional excluding 5 SCHZ with past ADHD codes (N=81 vs N=86, B=5,000)
+    idx_lcgo86 = np.flatnonzero(df_fc["scid_group5"].isin(["ADHD", "BP-only", "SCHZ"]).to_numpy())
+    idx_lcgo81 = np.flatnonzero(
+        df_fc["scid_group5"].isin(["ADHD", "BP-only"]).to_numpy()
+        | ((df_fc["scid_group5"] == "SCHZ").to_numpy() & (df_fc["any_adhd"].to_numpy() == 0))
+    )
+    idx_pr = np.flatnonzero(df_fc["scid_group5"].isin(["BP+ADHD", "CONTROL"]).to_numpy())
+
+    def full_fit_uv(idxs):
+        cb = u10.fit_combat(X_fc[idxs], bat_fc[idxs], bio_fc[idxs])
+        Xc = u10.apply_combat(X_fc[idxs], bat_fc[idxs], bio_fc[idxs], cb)
+        Xd = core.apply_deconfound(Xc, bio_fc[idxs], core.fit_deconfound(Xc, bio_fc[idxs]))
+        Yd = core.apply_deconfound(Y_c8[idxs], cov_fc[idxs], core.fit_deconfound(Y_c8[idxs], cov_fc[idxs]))
+        U, _, Vt = np.linalg.svd((Xd.T @ Yd) / len(Xd), full_matrices=False)
+        u0, v0 = U[:, 0], Vt[0]
+        if v0[6] < 0:
+            u0, v0 = -u0, -v0
+        return u0, v0
+
+    u86, v86 = full_fit_uv(idx_lcgo86)
+    u81, v81 = full_fit_uv(idx_lcgo81)
+    cos_u81 = abs(float(np.dot(u86, u81)))
+    cos_v81 = abs(float(np.dot(v86, v81)))
+
+    r_l81 = run_cv_with_optional_combat(
+        X_fc[idx_lcgo81], Y_c8[idx_lcgo81], bat_fc[idx_lcgo81], bio_fc[idx_lcgo81], bio_fc[idx_lcgo81], cov_fc[idx_lcgo81],
+        df_fc.iloc[idx_lcgo81]["scid_group5"].to_numpy(), use_combat=True,
+        n_lv_eval=1, orient_col=6, orient_pos=True, n_perm_cv=N_PERM,
+        X_proj_raw=X_fc[idx_pr], batch_proj=bat_fc[idx_pr], X_bio_proj=bio_fc[idx_pr], X_deconf_proj=bio_fc[idx_pr],
+    )
+    all_s = np.concatenate([r_l81["lx_oof"], r_l81["lx_proj"]])
+    mu81, sd81 = all_s.mean(), all_s.std()
+    gtr = df_fc.iloc[idx_lcgo81]["scid_group5"].to_numpy()
+    gpr = df_fc.iloc[idx_pr]["scid_group5"].to_numpy()
+    print(f"  [E3] LCGO Functional excl. 5 SCHZ-past-ADHD (N={len(idx_lcgo81)}, B=5,000):")
+    print(f"    CV r={r_l81['cv_r']:+.4f} (fSD={r_l81['fold_sd']:.4f}) exc={r_l81['exceed']}/5000 p_cv={r_l81['p_cv']:.5f} | OOF={r_l81['r_oof']:+.4f} | |cos u|={cos_u81:.3f}, |cos v|={cos_v81:.3f}")
+    rows_e.append({
+        "check": "E3_LCGO_NoSCHZ_ADHD", "model": "LCGO_rsFC_N81", "n": len(idx_lcgo81),
+        "cv_r": r_l81["cv_r"], "fold_sd": r_l81["fold_sd"], "exceed": r_l81["exceed"], "p_cv": r_l81["p_cv"],
+        "r_oof": r_l81["r_oof"], "p_oof": r_l81["p_oof"], "cos_u": cos_u81, "cos_v": cos_v81,
+    })
+    for gname, arr in [
+        ("ADHD", r_l81["lx_oof"][gtr == "ADHD"]),
+        ("BP-only", r_l81["lx_oof"][gtr == "BP-only"]),
+        ("SCHZ_noADHD", r_l81["lx_oof"][gtr == "SCHZ"]),
+        ("BP+ADHD", r_l81["lx_proj"][gpr == "BP+ADHD"]),
+        ("CONTROL", r_l81["lx_proj"][gpr == "CONTROL"]),
+    ]:
+        mz = float((arr.mean() - mu81) / sd81)
+        print(f"    {gname:12s} (n={len(arr):3d}): mean_z={mz:+.4f}")
+        rows_e.append({"check": "E3_LCGO_NoSCHZ_ADHD_Mean", "model": gname, "n": len(arr), "mean_all": mz})
+
+    # E4. Acute mood state & medication stratification / regressions on LCGO_rsFC_Clin8_Act_z
+    m_e4 = coords.merge(
+        sc_df[["participant_id", "ymrs_score", "hamd_17", "bprs_mania", "med_mood_stabilizer"]],
+        on="participant_id", how="left",
+    )
+    print("  [E4] Medication-stratified LCGO_rsFC_Clin8_Act_z means:")
+    for (g, md), sub in m_e4.groupby(["scid_group5", "med_any_psychotropic"]):
+        mu_v = float(sub["LCGO_rsFC_Clin8_Act_z"].mean())
+        sd_v = float(sub["LCGO_rsFC_Clin8_Act_z"].std(ddof=1)) if len(sub) > 1 else np.nan
+        print(f"    {g:8s} med={int(md)} (n={len(sub):3d}): mean={mu_v:+.4f}, SD={sd_v:.4f}")
+        rows_e.append({"check": "E4_Med_Strat_rsFC", "model": f"{g}_med{int(md)}", "n": len(sub), "mean_all": mu_v})
+
+    for cohort_lbl, grps in [("N71_Comorb_vs_Single", ["ADHD", "BP-only", "BP+ADHD"]), ("N37_Comorb_vs_BDonly", ["BP-only", "BP+ADHD"])]:
+        ds = m_e4[m_e4["scid_group5"].isin(grps)].copy()
+        ds["is_comorb"] = (ds["scid_group5"] == "BP+ADHD").astype(float)
+        yv = ds["LCGO_rsFC_Clin8_Act_z"].to_numpy(float)
+        print(f"  [E4] Regression {cohort_lbl}:")
+        for mname, cols in [
+            ("Unadjusted", ["is_comorb"]),
+            ("Adj_Med_MS", ["is_comorb", "med_any_psychotropic", "med_mood_stabilizer"]),
+            ("Adj_YMRS_HAMD", ["is_comorb", "ymrs_score", "hamd_17"]),
+            ("Adj_YMRS_HAMD_Med_MS", ["is_comorb", "ymrs_score", "hamd_17", "med_any_psychotropic", "med_mood_stabilizer"]),
+        ]:
+            fit = sm.OLS(yv, sm.add_constant(ds[cols].to_numpy(float))).fit()
+            print(f"    {mname:22s}: beta={fit.params[1]:+.4f} (SE={fit.bse[1]:.4f}, t={fit.tvalues[1]:+.2f}, p={fit.pvalues[1]:.4f})")
+            rows_e.append({
+                "check": f"E4_Reg_{cohort_lbl}", "model": mname, "n": len(ds),
+                "mean_all": float(fit.params[1]), "fold_sd": float(fit.bse[1]),
+                "hc_scan_t": float(fit.tvalues[1]), "hc_scan_p": float(fit.pvalues[1]),
+            })
+
+    if append_csv:
+        out_csv = os.path.join(REV_DIR, "r6_editor_triage_sensitivities.csv")
+        base_df = pd.read_csv(out_csv)
+        base_df = base_df[~base_df["check"].astype(str).str.startswith("E")]
+        pd.concat([base_df, pd.DataFrame(rows_e)], ignore_index=True).to_csv(out_csv, index=False)
+        print(f"  Appended {len(rows_e)} Check E rows to {out_csv} (total {len(base_df) + len(rows_e)} rows).")
+    return rows_e
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    if "--check-e-only" in sys.argv:
+        run_check_e(append_csv=True)
+    else:
+        main()
+        run_check_e(append_csv=True)
