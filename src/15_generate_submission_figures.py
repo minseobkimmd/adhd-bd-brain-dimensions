@@ -65,15 +65,76 @@ plt.rcParams.update({
 })
 
 
+DK_NAMES = {
+    "bankssts": "banks STS",
+    "caudalanteriorcingulate": "caudal anterior cingulate",
+    "caudalmiddlefrontal": "caudal middle frontal",
+    "cuneus": "cuneus",
+    "entorhinal": "entorhinal",
+    "frontalpole": "frontal pole",
+    "fusiform": "fusiform",
+    "inferiorparietal": "inferior parietal",
+    "inferiortemporal": "inferior temporal",
+    "insula": "insula",
+    "isthmuscingulate": "isthmus cingulate",
+    "lateraloccipital": "lateral occipital",
+    "lateralorbitofrontal": "lateral orbitofrontal",
+    "lingual": "lingual",
+    "medialorbitofrontal": "medial orbitofrontal",
+    "middletemporal": "middle temporal",
+    "paracentral": "paracentral",
+    "parahippocampal": "parahippocampal",
+    "parsopercularis": "pars opercularis",
+    "parsorbitalis": "pars orbitalis",
+    "parstriangularis": "pars triangularis",
+    "pericalcarine": "pericalcarine",
+    "postcentral": "postcentral",
+    "posteriorcingulate": "posterior cingulate",
+    "precentral": "precentral",
+    "precuneus": "precuneus",
+    "rostralanteriorcingulate": "rostral anterior cingulate",
+    "rostralmiddlefrontal": "rostral middle frontal",
+    "superiorfrontal": "superior frontal",
+    "superiorparietal": "superior parietal",
+    "superiortemporal": "superior temporal",
+    "supramarginal": "supramarginal",
+    "temporalpole": "temporal pole",
+    "transversetemporal": "transverse temporal",
+}
+
+
+def format_dk_roi(roi_str: str) -> str:
+    prefix = ""
+    s = str(roi_str)
+    if s.startswith("CT_"):
+        prefix = "CT: "
+        s = s[3:]
+    elif s.startswith("SA_"):
+        prefix = "SA: "
+        s = s[3:]
+    elif s.startswith("VOL_"):
+        s = s[4:].replace("Left-", "L ").replace("Right-", "R ").replace("-Proper", "").replace("-area", "").replace("-", " ")
+        return f"Vol: {s}"
+    if s.startswith("L_"):
+        hemi, name = "L ", s[2:]
+    elif s.startswith("R_"):
+        hemi, name = "R ", s[2:]
+    elif s.startswith("lh_"):
+        hemi, name = "L ", s[3:]
+    elif s.startswith("rh_"):
+        hemi, name = "R ", s[3:]
+    else:
+        return f"{prefix}{s.replace('_', ' ')}"
+    return f"{prefix}{hemi}{DK_NAMES.get(name, name)}"
+
+
 def make_figure1():
     audit_df = pd.read_csv(os.path.join(REV_DIR, "p0_scid_mdd_audit.csv"))
     sc = pd.read_csv(os.path.join(DATA_DIR, "structural_cohort.csv"))
 
-    fig = plt.figure(figsize=(16.8, 6.6), facecolor="white")
+    fig = plt.figure(figsize=(16.8, 6.2), facecolor="white")
     gs = gridspec.GridSpec(1, 3, width_ratios=[1.0, 1.08, 1.48], wspace=0.34,
-                           left=0.055, right=0.92, top=0.83, bottom=0.20)
-    fig.suptitle("Figure 1. Cohort Composition, ADHD Symptom Concordance, and Clinical Profiles",
-                 fontsize=12.6, fontweight="bold", y=0.955)
+                           left=0.055, right=0.92, top=0.91, bottom=0.21)
 
     # Panel A: Recorded lifetime ADHD inside recruitment groups
     axA = fig.add_subplot(gs[0, 0])
@@ -192,16 +253,14 @@ def make_figure2():
     sa_vec = np.array([bsr_morph[m150_labels.index(f"SA_{r}")] for r in roi68])
     md_vec = np.array(bsr_mind[:68])
 
-    fig = plt.figure(figsize=(17.2, 10.6), facecolor="white")
-    gs = gridspec.GridSpec(3, 5, width_ratios=[1, 1, 1, 1, 1.42], hspace=0.28, wspace=0.06,
-                           left=0.03, right=0.965, top=0.88, bottom=0.075)
-    fig.suptitle("Figure 2. Structural Differentiation of Adult ADHD and Bipolar I Disorder (N=90; Morphometry CV r=+0.387, p=0.0002)",
-                 fontsize=12.4, fontweight="bold", y=0.955)
+    fig = plt.figure(figsize=(17.4, 10.2), facecolor="white")
+    gs = gridspec.GridSpec(3, 5, width_ratios=[1, 1, 1, 1, 1.48], hspace=0.28, wspace=0.06,
+                           left=0.032, right=0.975, top=0.945, bottom=0.08)
 
     row_specs = [
         ("Cortical Thickness\n(Morphometry LV1)", ct_vec, 4.8),
         ("Surface Area\n(Morphometry LV1)", sa_vec, 5.3),
-        ("MIND Nodal Degree\n(CV r=+0.281, p=0.0084)", md_vec, 4.3),
+        ("MIND Nodal Degree\n(CV r=+0.281, p=0.0084,\nq=0.105)", md_vec, 4.3),
     ]
     views = [("lh", "lateral", "L Lateral"), ("lh", "medial", "L Medial"),
              ("rh", "medial", "R Medial"), ("rh", "lateral", "R Lateral")]
@@ -222,32 +281,32 @@ def make_figure2():
 
     ax_bar = fig.add_subplot(gs[0:2, 4])
     ord_m = np.argsort(np.abs(bsr_morph))[::-1][:14][::-1]
-    lbls_m = [m150_labels[i].replace("CT_", "CT: ").replace("SA_", "SA: ").replace("_", " ") for i in ord_m]
+    lbls_m = [format_dk_roi(m150_labels[i]) for i in ord_m]
     vals_m = bsr_morph[ord_m]
     yp = np.arange(len(vals_m))
     ax_bar.barh(yp, vals_m, color=["#C0392B" if v > 0 else "#2471A3" for v in vals_m], alpha=0.9, height=0.72)
     ax_bar.axvline(0, color="black", lw=0.8)
     ax_bar.axvline(2.5, color="#888888", lw=0.7, ls="--")
     ax_bar.axvline(-2.5, color="#888888", lw=0.7, ls="--")
-    ax_bar.set_yticks(yp); ax_bar.set_yticklabels(lbls_m, fontsize=7.1)
+    ax_bar.set_yticks(yp); ax_bar.set_yticklabels(lbls_m, fontsize=7.0)
     ax_bar.set_xlabel("Bootstrap Ratio (BSR)\n(Blue: lower in BD | Red: lower in ADHD)")
-    ax_bar.set_title("Top Morphometric Features", fontsize=9.8, pad=6)
+    ax_bar.set_title("Top Morphometric Features\n(N=90; CV r=+0.387, p=0.0002, q=0.025)", fontsize=8.9, pad=6)
     pos_b = ax_bar.get_position()
-    ax_bar.set_position([pos_b.x0 + 0.048, pos_b.y0 + 0.02, pos_b.width - 0.048, pos_b.height - 0.02])
+    ax_bar.set_position([pos_b.x0 + 0.068, pos_b.y0 + 0.02, pos_b.width - 0.068, pos_b.height - 0.035])
 
     ax_md = fig.add_subplot(gs[2, 4])
     ord_d = np.argsort(np.abs(md_vec))[::-1][:8][::-1]
-    lbls_d = [roi68[i].replace("_", " ") for i in ord_d]
+    lbls_d = [format_dk_roi(roi68[i]) for i in ord_d]
     vals_d = md_vec[ord_d]
     yp_d = np.arange(len(vals_d))
     ax_md.barh(yp_d, vals_d, color=["#C0392B" if v > 0 else "#2471A3" for v in vals_d], alpha=0.9, height=0.70)
     ax_md.axvline(0, color="black", lw=0.8)
     ax_md.axvline(2.5, color="#888888", lw=0.7, ls="--")
-    ax_md.set_yticks(yp_d); ax_md.set_yticklabels(lbls_d, fontsize=7.1)
+    ax_md.set_yticks(yp_d); ax_md.set_yticklabels(lbls_d, fontsize=7.0)
     ax_md.set_xlabel("BSR (+: lower MIND degree in ADHD)")
-    ax_md.set_title("Top MIND Nodal Degree Hubs", fontsize=9.8, pad=4)
+    ax_md.set_title("Top MIND Nodal Degree Hubs\n(N=90; CV r=+0.281, p=0.0084, q=0.105)", fontsize=8.9, pad=5)
     pos_d = ax_md.get_position()
-    ax_md.set_position([pos_d.x0 + 0.048, pos_d.y0, pos_d.width - 0.048, pos_d.height - 0.01])
+    ax_md.set_position([pos_d.x0 + 0.068, pos_d.y0, pos_d.width - 0.068, pos_d.height - 0.022])
 
     cax = fig.add_axes([0.14, 0.044, 0.44, 0.018])
     sm_obj = plt.cm.ScalarMappable(cmap="RdBu_r", norm=plt.Normalize(vmin=-5.0, vmax=5.0))
@@ -277,11 +336,9 @@ def make_figure3():
         mat8[i, j] = bsr_fc[idx_e]
         mat8[j, i] = bsr_fc[idx_e]
 
-    fig = plt.figure(figsize=(17.0, 10.6), facecolor="white")
+    fig = plt.figure(figsize=(17.0, 10.2), facecolor="white")
     gs = gridspec.GridSpec(2, 2, height_ratios=[1.02, 1.15], width_ratios=[1.02, 1.22],
-                           hspace=0.40, wspace=0.40, left=0.07, right=0.96, top=0.895, bottom=0.09)
-    fig.suptitle("Figure 3. Activation-Related Functional Connectivity, Within-Diagnosis Preservation, and Clinical Profile",
-                 fontsize=12.4, fontweight="bold", y=0.962)
+                           hspace=0.40, wspace=0.40, left=0.07, right=0.96, top=0.925, bottom=0.09)
 
     # Panel A: 8x8 network BSR matrix (exact LV1 sign-only stratified bootstrap)
     axA = fig.add_subplot(gs[0, 0])
@@ -296,7 +353,7 @@ def make_figure3():
                          fontweight="bold", color="white" if abs(v) > 2.3 else "#111111")
     cb = plt.colorbar(im, ax=axA, fraction=0.044, pad=0.025)
     cb.set_label("Network BSR (LV1 sign-only)")
-    axA.set_title("A. 8×8 Network Connectivity BSR (N=98; CV r=+0.340, p=0.0032)")
+    axA.set_title("A. 8×8 Network Connectivity BSR\n(N=98; CV r=+0.340, p=0.0032, q=0.067)", fontsize=9.3, pad=6)
 
     # Panel B: BLOCK 1 Within-Diagnosis Covariance & OOF Correlations!
     gsB = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=gs[0, 1], height_ratios=[0.30, 1.0], hspace=0.52)
@@ -400,11 +457,9 @@ def make_figure4():
     # Use ONLY complete identical N=172 rows (N=71 ADHD+BD + 101 HC) for Panel A & Panel B1
     m172 = coords.dropna(subset=["LCGO_Morph_Diff_z", "LCGO_rsFC_Clin8_Act_z"]).copy()
 
-    fig = plt.figure(figsize=(17.6, 6.8), facecolor="white")
+    fig = plt.figure(figsize=(17.6, 6.4), facecolor="white")
     gs = gridspec.GridSpec(1, 3, width_ratios=[1.24, 1.06, 1.24], wspace=0.31,
-                           left=0.055, right=0.97, top=0.83, bottom=0.16)
-    fig.suptitle("Figure 4. Two-Dimensional Brain Space, Out-of-Sample Comorbid Positioning, and Multi-Level Profile",
-                 fontsize=12.4, fontweight="bold", y=0.955)
+                           left=0.055, right=0.97, top=0.91, bottom=0.17)
 
     # --- Panel A: Shared N=71 (+101 HC) 2D Scatter with 95% Bootstrap Confidence Ellipses ---
     axA = fig.add_subplot(gs[0, 0])
@@ -484,13 +539,21 @@ def make_figure4():
     axB1.errorbar(x1, mus1, yerr=[los1, his1], fmt="none", ecolor="#111111", elinewidth=1.1, capsize=3)
     c_m = m172.loc[(m172["scid_group5"] == "BP+ADHD") & (m172["scid_adhd_status"] == "Current"), "LCGO_Morph_Diff_z"].mean()
     p_m = m172.loc[(m172["scid_group5"] == "BP+ADHD") & (m172["scid_adhd_status"] == "Past"), "LCGO_Morph_Diff_z"].mean()
+    lcgo_res = pd.read_csv(os.path.join(REV_DIR, "p1_lcgo_results.csv"))
+    lcgo_m_row = lcgo_res[lcgo_res["experiment"] == "LCGO_A1_Morph_Diff"].iloc[0]
+    full_t1_n = int(lcgo_m_row["BP+ADHD_n"])
+    full_t1_mean = float(lcgo_m_row["BP+ADHD_mean"])
     axB1.scatter(1 - 0.13, c_m, color="black", marker="^", s=34, zorder=6, label="Current (n=9)")
     axB1.scatter(1 + 0.13, p_m, color="white", edgecolors="black", marker="s", s=32, zorder=6, label="Past (n=3)")
+    axB1.plot([1 - 0.24, 1 + 0.24], [full_t1_mean, full_t1_mean], color="#900C3F", ls="--", lw=1.1, zorder=6)
+    axB1.scatter([1], [full_t1_mean], facecolors="none", edgecolors="#900C3F", marker="o", s=58, linewidths=1.7,
+                 zorder=7, label=f"Full T1w (n={full_t1_n}: {full_t1_mean:+.3f})")
     axB1.axhline(0, color="black", lw=0.7)
     axB1.set_xticks(x1); axB1.set_xticklabels([f"{GROUP5_DISP[g]}\n({n})" for g, n in zip(gord1, ns1)], fontsize=7.5)
-    axB1.set_ylim(-0.98, 0.90); axB1.set_ylabel("LCGO z-score")
+    axB1.set_ylim(-1.02, 0.94); axB1.set_ylabel("LCGO z-score")
     axB1.set_title("B1. Morph. Diff. (Shared N=71; p_cv=0.0010)", fontsize=8.6)
-    axB1.legend(loc="lower right", fontsize=6.5, ncol=2)
+    axB1.legend(loc="lower right", fontsize=6.1, ncol=1, handletextpad=0.4, borderaxespad=0.3,
+                frameon=True, facecolor="white", framealpha=0.88, edgecolor="none")
 
     axB2 = fig.add_subplot(gsB[1, 0])
     gord2 = ["SCHZ", "ADHD", "BP-only", "CONTROL", "BP+ADHD"]
