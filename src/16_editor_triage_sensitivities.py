@@ -62,7 +62,7 @@ def run_cv_with_optional_combat(
     strat_labels: np.ndarray,
     use_combat: bool,
     n_lv_eval: int,
-    orient_col: int,
+    orient_col: int | None,
     orient_pos: bool = True,
     n_perm_cv: int = N_PERM,
     perm_within_groups: np.ndarray | None = None,
@@ -99,6 +99,7 @@ def run_cv_with_optional_combat(
     cnt = np.zeros(n, dtype=np.float64)
     has_proj = X_proj_raw is not None
     lx_proj = np.zeros((len(X_proj_raw), n_lv), dtype=np.float64) if has_proj else None
+    v_anchor: np.ndarray | None = None
 
     for si, (tr, te) in enumerate(rskf.split(X_raw, strat_labels)):
         ri, fi = divmod(si, N_SPLITS)
@@ -138,9 +139,16 @@ def run_cv_with_optional_combat(
 
         # Deterministic fold-local clinical sign orientation for OOF scores
         k_ref = n_lv - 1
-        if (orient_pos and Vk_o[orient_col, k_ref] < 0) or (not orient_pos and Vk_o[orient_col, k_ref] > 0):
-            Vk_o[:, k_ref] = -Vk_o[:, k_ref]
-            Uk_o[:, k_ref] = -Uk_o[:, k_ref]
+        if orient_col is not None:
+            if (orient_pos and Vk_o[orient_col, k_ref] < 0) or (not orient_pos and Vk_o[orient_col, k_ref] > 0):
+                Vk_o[:, k_ref] = -Vk_o[:, k_ref]
+                Uk_o[:, k_ref] = -Uk_o[:, k_ref]
+        else:
+            if v_anchor is None:
+                v_anchor = Vk_o[:, k_ref].copy()
+            elif float(np.dot(Vk_o[:, k_ref], v_anchor)) < 0.0:
+                Vk_o[:, k_ref] = -Vk_o[:, k_ref]
+                Uk_o[:, k_ref] = -Uk_o[:, k_ref]
 
         lxt_o = Xte @ Uk_o
         lyt_o = Yte_o @ Vk_o
@@ -288,7 +296,7 @@ def main():
          df_st.iloc[idx_ab_st]["diagnosis"].to_numpy(), 1, 1, True, None,
          X_md[idx_hc_st], cov_st[idx_hc_st], bat_st[idx_hc_st], df_st.iloc[idx_hc_st]["scid_group5"].to_numpy()),
         ("Affect_Morph_LV2", X_mo[idx_ab_st], Y_ab14[idx_ab_st], bat_st[idx_ab_st], cov_st[idx_ab_st], cov_st[idx_ab_st],
-         df_st.iloc[idx_ab_st]["diagnosis"].to_numpy(), 2, 2, True, None,
+         df_st.iloc[idx_ab_st]["diagnosis"].to_numpy(), 2, None, True, None,
          X_mo[idx_hc_st], cov_st[idx_hc_st], bat_st[idx_hc_st], df_st.iloc[idx_hc_st]["scid_group5"].to_numpy()),
         ("Clin_rsFC_LV1", X_fc[idx_c98], Y_c8[idx_c98], bat_fc[idx_c98], cov_fc[idx_c98], cov_fc[idx_c98],
          df_fc.iloc[idx_c98]["diagnosis"].to_numpy(), 1, 6, True, None,
@@ -344,7 +352,7 @@ def main():
     for name, Xu, Yu, btu, biou, covu, df_u, nlv, ocol, opos in [
         ("Diag_Morph_LV1", X_mo[idx_ab_st], Y_ab2[idx_ab_st], bat_st[idx_ab_st], bio_st[idx_ab_st], cov_st[idx_ab_st], df_st.iloc[idx_ab_st], 1, 1, True),
         ("Diag_MIND_LV1", X_md[idx_ab_st], Y_ab2[idx_ab_st], bat_st[idx_ab_st], bio_st[idx_ab_st], cov_st[idx_ab_st], df_st.iloc[idx_ab_st], 1, 1, True),
-        ("Affect_Morph_LV2", X_mo[idx_ab_st], Y_ab14[idx_ab_st], bat_st[idx_ab_st], bio_st[idx_ab_st], cov_st[idx_ab_st], df_st.iloc[idx_ab_st], 2, 2, True),
+        ("Affect_Morph_LV2", X_mo[idx_ab_st], Y_ab14[idx_ab_st], bat_st[idx_ab_st], bio_st[idx_ab_st], cov_st[idx_ab_st], df_st.iloc[idx_ab_st], 2, None, True),
         ("Clin_rsFC_LV1", X_fc[idx_c98], Y_c8[idx_c98], bat_fc[idx_c98], bio_fc[idx_c98], cov_fc[idx_c98], df_fc.iloc[idx_c98], 1, 6, True),
     ]:
         ro = run_cv_with_optional_combat(
