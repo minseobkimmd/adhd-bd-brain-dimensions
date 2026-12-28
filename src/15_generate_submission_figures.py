@@ -234,14 +234,15 @@ def make_figure1():
 
 
 def make_figure2():
-    """Figure 2: Primary Vertex-Wise fsaverage5 CT+SA BSR Maps + MIND Degree Replication."""
-    md_npz = np.load(os.path.join(DATA_DIR, "mind_features.npz"), allow_pickle=True)
-    roi68 = list(md_npz["roi_68_labels"])
-    assets, _ = u11.load_sub10159_surf_assets(roi68)
-
+    """Figure 2: Global CT-SA Opposition, Vertex BSR Stability, Volume Cancellation & MIND."""
     vx_npz = np.load(os.path.join(VX_DIR, "fsaverage5_ct_sa_fwhm10.npz"), allow_pickle=True)
     vx_bsr = np.load(os.path.join(VX_DIR, "vertex_sbm_diag_bsr.npz"))
-    pk_df = pd.read_csv(os.path.join(VX_DIR, "vertex_sbm_aparc_bsr_summary.csv"))
+    adv_df = pd.read_csv(os.path.join(VX_DIR, "advisor_major_revision_results.csv"))
+    dk_df = pd.read_csv(os.path.join(VX_DIR, "advisor_dk68_cancellation.csv"))
+    md_npz = np.load(os.path.join(DATA_DIR, "mind_features.npz"), allow_pickle=True)
+    roi68 = list(md_npz["roi_68_labels"])
+    bsr_r5 = np.load(os.path.join(REV_DIR, "r5_signonly_bsr.npz"))
+    md_vec = np.array(bsr_r5["MIND_Deg68_bsr_X"][:68])
 
     lh_ctx, rh_ctx = vx_npz["lh_ctx_idx"], vx_npz["rh_ctx_idx"]
     lh_n = len(lh_ctx)
@@ -261,89 +262,133 @@ def make_figure2():
             out[rh_ctx] = vec[lh_n:]
         return out
 
-    bsr_r5 = np.load(os.path.join(REV_DIR, "r5_signonly_bsr.npz"))
-    md_vec = np.array(bsr_r5["MIND_Deg68_bsr_X"][:68])
+    def get_adv(blk, mdl, spc):
+        return float(adv_df[(adv_df["Block"] == blk) & (adv_df["Model"] == mdl) & (adv_df["Spec"] == spc)]["cv_r"].iloc[0])
 
-    fig = plt.figure(figsize=(17.8, 10.2), facecolor="white")
-    gs = gridspec.GridSpec(3, 5, width_ratios=[1, 1, 1, 1, 1.78], hspace=0.28, wspace=0.06,
-                           left=0.032, right=0.975, top=0.935, bottom=0.08)
+    fig = plt.figure(figsize=(18.2, 10.6), facecolor="white")
+    gs = gridspec.GridSpec(3, 5, width_ratios=[1, 1, 1, 1, 1.85], height_ratios=[1.0, 1.0, 1.24],
+                           hspace=0.46, wspace=0.06, left=0.036, right=0.975, top=0.935, bottom=0.075)
 
+    # Rows 0-1, cols 0-3: Continuous fsaverage5 CT & SA BSR maps (widespread gradient stability)
     views = [("lh", "lateral", "L Lateral"), ("lh", "medial", "L Medial"),
              ("rh", "medial", "R Medial"), ("rh", "lateral", "R Lateral")]
-    vx_rows = [
-        ("Cortical Thickness\n(Vertex CT+SA LV1)", bsr_ct, 5.0),
-        ("Surface Area\n(Vertex CT+SA LV1)", bsr_sa, 5.0),
-    ]
-    for ri, (rtitle, bvec, vmax) in enumerate(vx_rows):
+    for ri, (rtitle, bvec) in enumerate([
+        ("Vertex CT\n(Global Gradient BSR)", bsr_ct),
+        ("Vertex SA\n(Global Gradient BSR)", bsr_sa),
+    ]):
         for ci, (hemi, view, vlab) in enumerate(views):
             ax = fig.add_subplot(gs[ri, ci], projection="3d")
             plotting.plot_surf_stat_map(
                 fs5_meshes[hemi], expand_fs5(bvec, hemi),
                 hemi="left" if hemi == "lh" else "right",
                 view=view, bg_map=fs5_sulcs[hemi], bg_on_data=True, darkness=0.45,
-                cmap="RdBu_r", vmin=-vmax, vmax=vmax, threshold=1.96, colorbar=False, axes=ax,
+                cmap="RdBu_r", vmin=-5.0, vmax=5.0, threshold=1.96, colorbar=False, axes=ax,
             )
             if ri == 0:
-                ax.set_title(vlab, fontsize=9.2, pad=-4)
+                ax.set_title(vlab, fontsize=9.2, pad=-2)
             if ci == 0:
                 ax.text2D(-0.08, 0.5, rtitle, transform=ax.transAxes, rotation=90,
-                          ha="center", va="center", fontsize=8.4, fontweight="bold")
+                          ha="center", va="center", fontsize=8.3, fontweight="bold")
+    # Colorbar placed cleanly between Row 1 and Row 2 (beneath cols 0-3)
+    cax = fig.add_axes([0.11, 0.398, 0.42, 0.015])
+    sm_obj = plt.cm.ScalarMappable(cmap="RdBu_r", norm=plt.Normalize(vmin=-5.0, vmax=5.0))
+    sm_obj.set_array([])
+    cb = fig.colorbar(sm_obj, cax=cax, orientation="horizontal")
+    cb.set_label("Bootstrap Ratio (|BSR| ≥ 1.96 stability threshold; Blue = thinner in BD, Red = smaller SA in ADHD)", fontsize=7.6)
 
-    # Row 2: MIND Nodal Degree parcel replication (DK-68)
-    for ci, (hemi, view, _) in enumerate(views):
-        ax = fig.add_subplot(gs[2, ci], projection="3d")
-        stat_v = u11.roi_vec_to_vertex_map(md_vec, roi68, assets[hemi])
-        plotting.plot_surf_stat_map(
-            assets[hemi]["mesh"], stat_v, hemi="left" if hemi == "lh" else "right",
-            view=view, bg_map=assets[hemi]["sulc"], bg_on_data=True, darkness=0.45,
-            cmap="RdBu_r", vmin=-4.3, vmax=4.3, threshold=1.96, colorbar=False, axes=ax,
-        )
-        if ci == 0:
-            ax.text2D(-0.08, 0.5, "MIND Nodal Degree\n(r=+0.281, p=0.0084,\nq_45=0.054, q_125=0.105)",
-                      transform=ax.transAxes, rotation=90,
-                      ha="center", va="center", fontsize=8.2, fontweight="bold")
+    # Panel B (Rows 0-1, col 4): Global vs. Regional Architecture (M0, M1, M2)
+    axB = fig.add_subplot(gs[0:2, 4])
+    m_labels = ["M0: Global\nCT + SA\n(p=2)", "M1: Full\nVertex\n(p=37,430)", "M2: Global-Adj.\nVertex\n(per-metric)", "M2b: Global-Adj.\nVertex\n(both globals)"]
+    m_keys = ["M0_Global2_OLS", "M1_Vertex_Full", "M2_Vertex_GlobalAdj_PerMetric", "M2_Vertex_GlobalAdj_Both"]
+    d90 = [get_adv("Global_vs_Regional", "Diag_AB_N90", k) for k in m_keys]
+    d72 = [get_adv("Global_vs_Regional", "LCGO_AB_N72", k) for k in m_keys]
+    xm = np.arange(len(m_keys))
+    wm = 0.35
+    b1 = axB.bar(xm - wm/2, d90, wm, color="#1F77B4", alpha=0.9, label="ADHD+BD (N=90)")
+    b2 = axB.bar(xm + wm/2, d72, wm, color="#D55E00", alpha=0.9, label="LCGO (N=72)")
+    for rect, v in list(zip(b1, d90)) + list(zip(b2, d72)):
+        axB.text(rect.get_x() + rect.get_width()/2, max(v, 0) + 0.012, f"{v:+.2f}",
+                 ha="center", va="bottom", fontsize=7.1, fontweight="bold" if v > 0.35 else "normal")
+    axB.axhline(0, color="black", lw=0.8)
+    axB.set_xticks(xm); axB.set_xticklabels(m_labels, fontsize=7.7)
+    axB.set_ylim(-0.04, 0.56)
+    axB.set_ylabel("Cross-Validated r (40×5)")
+    axB.set_title("B. Global vs. Regional Architecture\n(M0 vs. M1 OOF r = +0.964; M2 p ≥ 0.12)", fontsize=9.0, pad=8)
+    axB.legend(loc="upper right", fontsize=7.4)
+    posB = axB.get_position()
+    axB.set_position([posB.x0 + 0.055, posB.y0 + 0.03, posB.width - 0.055, posB.height - 0.04])
 
-    ax_bar = fig.add_subplot(gs[0:2, 4])
-    top_ct = pk_df[pk_df["Metric"] == "CT"].copy()
-    top_ct["abs_pk"] = top_ct["Peak_BSR"].abs()
-    top_ct = top_ct.sort_values("abs_pk", ascending=False).head(7)
-    top_sa = pk_df[pk_df["Metric"] == "SA"].copy()
-    top_sa["abs_pk"] = top_sa["Peak_BSR"].abs()
-    top_sa = top_sa.sort_values("abs_pk", ascending=False).head(7)
-    top14 = pd.concat([top_ct, top_sa], ignore_index=True).sort_values("Peak_BSR", ascending=True)
-    lbls_m = [f"{r.Metric}: {r.Hemi} {DK_NAMES.get(r.Region, r.Region)}" for r in top14.itertuples()]
-    vals_m = top14["Peak_BSR"].to_numpy(float)
-    yp = np.arange(len(vals_m))
-    ax_bar.barh(yp, vals_m, color=["#C0392B" if v > 0 else "#2471A3" for v in vals_m], alpha=0.9, height=0.72)
-    ax_bar.axvline(0, color="black", lw=0.8)
-    ax_bar.axvline(1.96, color="#666666", lw=0.8, ls="--")
-    ax_bar.axvline(-1.96, color="#666666", lw=0.8, ls="--")
-    ax_bar.set_yticks(yp); ax_bar.set_yticklabels(lbls_m, fontsize=8.4)
-    ax_bar.set_xlim(-7.1, 7.6)
-    ax_bar.set_xlabel("Peak Vertex BSR (dashed: ±1.96)\n(Blue: thinner in BD | Red: smaller SA in ADHD)")
-    ax_bar.set_title("Top Vertex CT & SA Peaks (aparc)\n(r=+0.413, p_Holm=0.0004)", fontsize=8.5, pad=6)
-    pos_b = ax_bar.get_position()
-    ax_bar.set_position([pos_b.x0 + 0.088, pos_b.y0 + 0.02, pos_b.width - 0.088, pos_b.height - 0.035])
+    # Panel C (Row 2, cols 0-1): Same-Resolution Log-Volume Cancellation (DK-68 & Vertex)
+    axC = fig.add_subplot(gs[2, 0:2])
+    c_labels = ["DK-68\nLogVol (S)", "DK-68\nLogContrast (D)", "DK-68\n[CT, SA]", "Vertex\nLogVol (S)", "Vertex\nLogContrast (D)"]
+    c_d90 = [
+        get_adv("DK68_Cancellation", "Diag_AB_N90", "DK68_S_LogVol"),
+        get_adv("DK68_Cancellation", "Diag_AB_N90", "DK68_D_LogContrast"),
+        get_adv("DK68_Cancellation", "Diag_AB_N90", "DK68_CT_SA_Lin"),
+        get_adv("Vertex_Cancellation", "Diag_AB_N90", "Vertex_S_LogVol"),
+        get_adv("Vertex_Cancellation", "Diag_AB_N90", "Vertex_D_LogContrast"),
+    ]
+    c_d72 = [
+        get_adv("DK68_Cancellation", "LCGO_AB_N72", "DK68_S_LogVol"),
+        get_adv("DK68_Cancellation", "LCGO_AB_N72", "DK68_D_LogContrast"),
+        get_adv("DK68_Cancellation", "LCGO_AB_N72", "DK68_CT_SA_Lin"),
+        get_adv("Vertex_Cancellation", "LCGO_AB_N72", "Vertex_S_LogVol"),
+        get_adv("Vertex_Cancellation", "LCGO_AB_N72", "Vertex_D_LogContrast"),
+    ]
+    xc = np.arange(len(c_labels))
+    wc = 0.36
+    c1 = axC.bar(xc - wc/2, c_d90, wc, color="#1F77B4", alpha=0.9, label="ADHD+BD (N=90)")
+    c2 = axC.bar(xc + wc/2, c_d72, wc, color="#D55E00", alpha=0.9, label="LCGO (N=72)")
+    for rect, v in list(zip(c1, c_d90)) + list(zip(c2, c_d72)):
+        axC.text(rect.get_x() + rect.get_width()/2, max(v, 0) + 0.012, f"{v:+.2f}",
+                 ha="center", va="bottom", fontsize=6.9, fontweight="bold" if v > 0.35 else "normal")
+    axC.axhline(0, color="black", lw=0.8)
+    axC.set_xticks(xc); axC.set_xticklabels(c_labels, fontsize=7.6)
+    axC.set_ylim(-0.02, 0.58)
+    axC.set_ylabel("Cross-Validated r (40×5)")
+    axC.set_title("C. Same-Resolution Log-Volume Cancellation\n(D − S: Δr = +0.262 to +0.306)", fontsize=9.0, pad=6)
+    axC.legend(loc="upper left", fontsize=7.2)
+    posC = axC.get_position()
+    axC.set_position([posC.x0 + 0.028, posC.y0, posC.width - 0.042, posC.height - 0.02])
 
-    ax_md = fig.add_subplot(gs[2, 4])
+    # Panel D (Row 2, cols 2-3): Regional beta_logCT vs beta_logSA (68 DK cortical regions)
+    axD = fig.add_subplot(gs[2, 2:4])
+    b_ct = dk_df["beta_logCT_BD_minus_ADHD"].to_numpy()
+    b_sa = dk_df["beta_logSA_BD_minus_ADHD"].to_numpy()
+    opp = (b_ct * b_sa) < 0
+    axD.fill_between([0.0, 0.115], -0.060, 0.0, color="#FDEBD0", alpha=0.40, zorder=0)
+    axD.scatter(b_sa[opp], b_ct[opp], c="#C0392B", s=34, alpha=0.82, edgecolors="white", lw=0.4,
+                label=f"Opposite sign ({opp.sum()}/68, {100*opp.mean():.1f}%)")
+    axD.scatter(b_sa[~opp], b_ct[~opp], c="#7F8C8D", s=30, alpha=0.75, edgecolors="white", lw=0.4,
+                label=f"Same sign ({(~opp).sum()}/68)")
+    axD.axhline(0, color="#333333", lw=0.8, ls="--")
+    axD.axvline(0, color="#333333", lw=0.8, ls="--")
+    # Diagonal cancellation line beta_CT = -beta_SA
+    xs = np.linspace(-0.02, 0.10, 100)
+    axD.plot(xs, -xs, color="#2E86AB", lw=1.0, ls=":", label="Exact cancellation (β_V = 0)")
+    axD.set_xlim(-0.022, 0.108)
+    axD.set_ylim(-0.060, 0.022)
+    axD.set_xlabel("Regional β_logSA (BD − ADHD; +: smaller SA in ADHD)")
+    axD.set_ylabel("Regional β_logCT (BD − ADHD; −: thinner in BD)")
+    axD.set_title("D. Regional Opposing Effects (DK-68)\n(55.0% mean log-volume attenuation)", fontsize=9.0, pad=6)
+    axD.legend(loc="upper right", fontsize=6.6, frameon=True, facecolor="white", framealpha=0.92, edgecolor="#DDDDDD")
+    posD = axD.get_position()
+    axD.set_position([posD.x0 + 0.042, posD.y0, posD.width - 0.048, posD.height - 0.02])
+
+    # Panel E (Row 2, col 4): Top MIND Nodal Degree Hubs (Replication)
+    axE = fig.add_subplot(gs[2, 4])
     ord_d = np.argsort(np.abs(md_vec))[::-1][:8][::-1]
     lbls_d = [format_dk_roi(roi68[i]) for i in ord_d]
     vals_d = md_vec[ord_d]
     yp_d = np.arange(len(vals_d))
-    ax_md.barh(yp_d, vals_d, color=["#C0392B" if v > 0 else "#2471A3" for v in vals_d], alpha=0.9, height=0.70)
-    ax_md.axvline(0, color="black", lw=0.8)
-    ax_md.axvline(1.96, color="#666666", lw=0.8, ls="--")
-    ax_md.set_yticks(yp_d); ax_md.set_yticklabels(lbls_d, fontsize=8.4)
-    ax_md.set_xlabel("BSR (+: lower MIND degree in ADHD; dashed: +1.96)")
-    ax_md.set_title("Top MIND Nodal Degree Hubs\n(r=+0.281, p=0.0084, q_45=0.054, q_125=0.105)", fontsize=8.3, pad=5)
-    pos_d = ax_md.get_position()
-    ax_md.set_position([pos_d.x0 + 0.088, pos_d.y0, pos_d.width - 0.088, pos_d.height - 0.022])
-
-    cax = fig.add_axes([0.14, 0.044, 0.44, 0.018])
-    sm_obj = plt.cm.ScalarMappable(cmap="RdBu_r", norm=plt.Normalize(vmin=-5.0, vmax=5.0))
-    sm_obj.set_array([])
-    cb = fig.colorbar(sm_obj, cax=cax, orientation="horizontal")
-    cb.set_label("Bootstrap Ratio (threshold |BSR| ≥ 1.96; Blue = BD pole thinner/lower, Red = ADHD pole smaller/lower)", fontsize=7.9)
+    axE.barh(yp_d, vals_d, color=["#C0392B" if v > 0 else "#2471A3" for v in vals_d], alpha=0.9, height=0.70)
+    axE.axvline(0, color="black", lw=0.8)
+    axE.axvline(1.96, color="#666666", lw=0.8, ls="--")
+    axE.set_yticks(yp_d); axE.set_yticklabels(lbls_d, fontsize=7.9)
+    axE.set_xlabel("BSR (+: lower MIND degree in ADHD)")
+    axE.set_title("E. MIND Degree Replication\n(r=+0.281, p=0.0084; conv. r=+0.704)", fontsize=9.0, pad=6)
+    posE = axE.get_position()
+    axE.set_position([posE.x0 + 0.088, posE.y0, posE.width - 0.088, posE.height - 0.02])
 
     out = os.path.join(FIG_DIR, "Figure2_structural_differentiation.png")
     fig.savefig(out, dpi=300, facecolor="white")
@@ -352,9 +397,10 @@ def make_figure2():
 
 
 def make_figure3():
-    """Figure 3: Functional Activation Network + Block 1 Within-Diagnosis Preservation + Block 4 Items & Hypotheses."""
+    """Figure 3: Functional Activation Network, Within-Diagnosis Retraining, LODO Transfer & Clinical Profile."""
     net_short = ["Vis", "SomMot", "DorsAttn", "SalVA", "Limbic", "Cont", "Default", "Subcort"]
     wb_df = pd.read_csv(os.path.join(REV_DIR, "r2_func_within_between.csv"))
+    lodo_df = pd.read_csv(os.path.join(VX_DIR, "advisor_lodo_transfer.csv"))
     it_df = pd.read_csv(os.path.join(REV_DIR, "p2_item_level_loadings.csv"))
     dom_df = pd.read_csv(os.path.join(REV_DIR, "p2_item_domain_summary.csv"))
 
@@ -367,11 +413,11 @@ def make_figure3():
         mat8[i, j] = bsr_fc[idx_e]
         mat8[j, i] = bsr_fc[idx_e]
 
-    fig = plt.figure(figsize=(17.0, 10.2), facecolor="white")
-    gs = gridspec.GridSpec(2, 2, height_ratios=[1.02, 1.15], width_ratios=[1.02, 1.22],
-                           hspace=0.40, wspace=0.40, left=0.07, right=0.96, top=0.925, bottom=0.09)
+    fig = plt.figure(figsize=(17.2, 10.4), facecolor="white")
+    gs = gridspec.GridSpec(2, 2, height_ratios=[1.08, 1.12], width_ratios=[1.02, 1.24],
+                           hspace=0.40, wspace=0.42, left=0.068, right=0.962, top=0.925, bottom=0.088)
 
-    # Panel A: 8x8 network BSR matrix (exact LV1 sign-only stratified bootstrap)
+    # Panel A: 8x8 network BSR matrix
     axA = fig.add_subplot(gs[0, 0])
     im = axA.imshow(mat8, cmap="RdBu_r", vmin=-3.5, vmax=3.5)
     axA.set_xticks(range(8)); axA.set_xticklabels(net_short, rotation=35, ha="right", fontsize=8.0)
@@ -384,43 +430,51 @@ def make_figure3():
                          fontweight="bold", color="white" if abs(v) > 2.3 else "#111111")
     cb = plt.colorbar(im, ax=axA, fraction=0.044, pad=0.025)
     cb.set_label("Network BSR (LV1 sign-only)")
-    axA.set_title("A. 8×8 Network Connectivity BSR\n(N=98; r=+0.340, p_Holm=0.0032, q_45=0.036, q_125=0.067)", fontsize=8.8, pad=6)
+    axA.set_title("A. 8×8 Network Connectivity BSR\n(N=98; r=+0.340, p_cv=0.0032, q_135=0.048)", fontsize=8.9, pad=6)
 
-    # Panel B: BLOCK 1 Within-Diagnosis Covariance & OOF Correlations!
-    gsB = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=gs[0, 1], height_ratios=[0.30, 1.0], hspace=0.52)
-    axB_top = fig.add_subplot(gsB[0, 0])
-    w_pct = float(wb_df[(wb_df["analysis"] == "Exact_SXY_decomp_full") & (wb_df["subset"] == "Within_4grp")]["cov_pct"].iloc[0])
-    b_pct = float(wb_df[(wb_df["analysis"] == "Exact_SXY_decomp_full") & (wb_df["subset"] == "Between_4grp")]["cov_pct"].iloc[0])
-    axB_top.barh([0], [w_pct], color="#2E86AB", height=0.58, label=f"Within-diagnosis ({w_pct:.1f}%)")
-    axB_top.barh([0], [b_pct], left=[w_pct], color="#E07A5F", height=0.58, label=f"Between-diagnosis ({b_pct:.1f}%)")
-    axB_top.text(w_pct/2, 0, f"Within: {w_pct:.1f}% (df=94)", ha="center", va="center", color="white", fontsize=8.0, fontweight="bold")
-    axB_top.text(w_pct + b_pct/2, 0, f"{b_pct:.1f}% (df=3)", ha="center", va="center", color="white", fontsize=7.4, fontweight="bold")
-    axB_top.set_xlim(0, 100); axB_top.set_yticks([])
-    axB_top.set_xlabel("Share of Total Cross-Covariance (%)")
-    axB_top.set_title(f"B. Within- vs. Between-Diagnosis Preservation (|cos u|={wd_r5['cos_u']:.3f}, |cos v|={wd_r5['cos_v']:.3f})")
-    axB_top.spines["left"].set_visible(False)
-
-    axB = fig.add_subplot(gsB[1, 0])
+    # Panel B: Top = Within-Dx Retraining & Group r | Bottom = LODO Cross-Diagnosis Transfer
+    gsB = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=gs[0, 1], height_ratios=[1.08, 0.90], hspace=0.58)
+    axB1 = fig.add_subplot(gsB[0, 0])
     t2_wb = wb_df[wb_df["analysis"] == "T2_Clin8_OOF"].set_index("subset")
     wd_cv = float(wd_r5["cv_r_200"])
     bars_spec = [
-        ("Full clinical (N=98)", float(t2_wb.loc["Full_clinical_N98", "r"]), "#1F77B4", "p=0.0005"),
-        ("4-group demeaned (N=98)", float(t2_wb.loc["Pooled_within_4grp_demeaned", "r"]), "#2E86AB", "p=0.0036"),
         ("Within-dx retrained CV", wd_cv, "#1B9E77", f"p={wd_r5['p_cv_matched200']:.3f}"),
-        ("ADHD+BD demeaned (N=71)", float(t2_wb.loc["ADHD_BD_N71_demeaned", "r"]), "#6C8EBF", "p=0.114"),
-        ("SCHZ (n=27)", float(t2_wb.loc["Within_SCHZ", "r"]), GROUP5_COLORS["SCHZ"], "p=0.0047"),
-        ("BD+ADHD (n=12)", float(t2_wb.loc["Within_BP+ADHD", "r"]), GROUP5_COLORS["BP+ADHD"], "p=0.134"),
-        ("ADHD-only (n=34)", float(t2_wb.loc["Within_ADHD", "r"]), GROUP5_COLORS["ADHD"], "p=0.157"),
-        ("BD-only (n=25)", float(t2_wb.loc["Within_BP-only", "r"]), GROUP5_COLORS["BP-only"], "p=0.579"),
+        ("4-grp demeaned (N=98)", float(t2_wb.loc["Pooled_within_4grp_demeaned", "r"]), "#2E86AB", "p=0.004"),
+        ("SCHZ (n=27; 57.7% cov.)", float(t2_wb.loc["Within_SCHZ", "r"]), GROUP5_COLORS["SCHZ"], "p=0.005"),
+        ("BD+ADHD (n=12; 11.0%)", float(t2_wb.loc["Within_BP+ADHD", "r"]), GROUP5_COLORS["BP+ADHD"], "p=0.134"),
+        ("ADHD-only (n=34; 19.1%)", float(t2_wb.loc["Within_ADHD", "r"]), GROUP5_COLORS["ADHD"], "p=0.157"),
+        ("BD-only (n=25; 12.2%)", float(t2_wb.loc["Within_BP-only", "r"]), GROUP5_COLORS["BP-only"], "p=0.579"),
     ][::-1]
     yb = np.arange(len(bars_spec))
-    axB.barh(yb, [x[1] for x in bars_spec], color=[x[2] for x in bars_spec], alpha=0.88, height=0.66)
+    axB1.barh(yb, [x[1] for x in bars_spec], color=[x[2] for x in bars_spec], alpha=0.88, height=0.66)
     for yi, (_, rv, _, pt) in enumerate(bars_spec):
-        axB.text(max(rv, 0) + 0.012, yi, f"{rv:+.3f} ({pt})", va="center", ha="left", fontsize=6.9)
-    axB.axvline(0, color="black", lw=0.8)
-    axB.set_yticks(yb); axB.set_yticklabels([x[0] for x in bars_spec], fontsize=7.8)
-    axB.set_xlim(-0.02, 0.72)
-    axB.set_xlabel("Brain–Clinical Correlation (r)")
+        axB1.text(max(rv, 0) + 0.012, yi, f"{rv:+.3f} ({pt})", va="center", ha="left", fontsize=6.9)
+    axB1.axvline(0, color="black", lw=0.8)
+    axB1.set_yticks(yb); axB1.set_yticklabels([x[0] for x in bars_spec], fontsize=7.6)
+    axB1.set_xlim(-0.02, 0.74)
+    axB1.set_xlabel("Brain–Clinical Correlation (r)")
+    axB1.set_title(f"B1. Within-Diagnosis Preservation (|cos u|={wd_r5['cos_u']:.3f}, |cos v|={wd_r5['cos_v']:.3f})", fontsize=8.8)
+
+    axB2 = fig.add_subplot(gsB[1, 0])
+    lodo_map = {r["Transfer"]: r for _, r in lodo_df.iterrows()}
+    lodo_items = [
+        ("ADHD+BD (59) → SCHZ (27)", "Primary: ADHD+BD-only(59) -> SCHZ(27)", "#1B9E77"),
+        ("SCHZ (27) → ADHD+BD (59)", "Primary: SCHZ(27) -> ADHD+BD-only(59)", "#4E79A7"),
+        ("ADHD+SCHZ (61) → BD (25)", "Primary: ADHD-only+SCHZ(61) -> BD-only(25)", "#E69F00"),
+        ("BD+SCHZ (52) → ADHD (34)", "Primary: BD-only+SCHZ(52) -> ADHD-only(34)", "#0072B2"),
+    ][::-1]
+    yl = np.arange(len(lodo_items))
+    l_rs = [float(lodo_map[k]["r_obs"]) for _, k, _ in lodo_items]
+    l_ps = [float(lodo_map[k]["p_refit_1s"]) for _, k, _ in lodo_items]
+    axB2.barh(yl, l_rs, color=[c for _, _, c in lodo_items], alpha=0.88, height=0.64)
+    for yi, (rv, pv) in enumerate(zip(l_rs, l_ps)):
+        axB2.text(max(rv, 0) + 0.010, yi, f"{rv:+.3f} (p_refit={pv:.3f})", va="center", ha="left", fontsize=7.0,
+                  fontweight="bold" if pv < 0.05 else "normal")
+    axB2.axvline(0, color="black", lw=0.8)
+    axB2.set_yticks(yl); axB2.set_yticklabels([lb for lb, _, _ in lodo_items], fontsize=7.6)
+    axB2.set_xlim(-0.02, 0.56)
+    axB2.set_xlabel("Held-Out Demeaned Transfer Correlation (r)")
+    axB2.set_title("B2. Leave-One-Diagnosis-Out (LODO) Transfer (BD+ADHD Excluded)", fontsize=8.8)
 
     # Panel C: Item-level profile with clean human labels
     axC = fig.add_subplot(gs[1, 0])
@@ -429,8 +483,8 @@ def make_figure3():
     yp_i = np.arange(len(sel_it))
     def clean_item(row):
         sc_n = row.scale.replace("HAM-D 17", "HAM-D")
-        it_s = str(row.item)
-        num = it_s.replace("ymrs", "").replace("hamilton", "").replace("bprs", "").upper()
+        it_s_str = str(row.item)
+        num = it_s_str.replace("ymrs", "").replace("hamilton", "").replace("bprs", "").upper()
         desc = str(row.description).split(".", 1)[-1].strip()
         desc = (desc.replace("Gential Symtoms", "Genital Symptoms")
                     .replace("Language - Thought Disorder", "Language/Thought Dis.")
@@ -440,17 +494,17 @@ def make_figure3():
     short_lbl = [clean_item(r) for r in sel_it.itertuples()]
     axC.barh(yp_i, sel_it["r_T2_OOF"], color=["#D55E00" if v > 0 else "#0072B2" for v in sel_it["r_T2_OOF"]],
              alpha=0.84, height=0.68, label="OOF score (N=98)")
-    axC.scatter(sel_it["r_LCGO_B1"], yp_i, color="#111111", marker="D", s=24, zorder=5, label="LCGO (BD+ADHD unseen)")
+    axC.scatter(sel_it["r_LCGO_B1"], yp_i, color="#111111", marker="D", s=24, zorder=5, label="LCGO (BD+ADHD withheld)")
     axC.axvline(0, color="black", lw=0.8)
     axC.set_yticks(yp_i); axC.set_yticklabels(short_lbl, fontsize=7.0)
-    axC.set_xlabel("Pearson r with Functional Activation Score")
+    axC.set_xlabel("Pearson r with Activation-Related Connectivity")
     axC.set_xlim(-0.30, 0.34)
     axC.set_title("C. Item-Level Clinical Profile (Descriptive; FDR p≥0.12)")
-    axC.legend(loc="lower right", fontsize=7.1)
+    axC.legend(loc="lower right", fontsize=7.0)
     pos_c = axC.get_position()
     axC.set_position([pos_c.x0 + 0.088, pos_c.y0, pos_c.width - 0.088, pos_c.height])
 
-    # Panel D: Domain summary + Block 4 post hoc hypothesis comparison inset
+    # Panel D: Domain summary + post hoc comparison
     axD = fig.add_subplot(gs[1, 1])
     dm = dom_df.sort_values("mean_r_T2_OOF", ascending=True)
     yp_dm = np.arange(len(dm))
@@ -461,17 +515,17 @@ def make_figure3():
     axD.set_yticks(yp_dm); axD.set_yticklabels([f"{r.domain} (k={r.n_items})" for r in dm.itertuples()], fontsize=8.0)
     axD.set_xlim(-0.17, 0.29)
     axD.set_xlabel("Mean Item-Level Correlation r")
-    axD.set_title("D. Clinical Domains & Post Hoc Model Comparison")
+    axD.set_title("D. Clinical Domains & Post Hoc Comparison")
     axD.legend(loc="upper left", fontsize=7.1)
     note_d = (
         "Post hoc clinical models (OOF N=98):\n"
-        "• Activation–Retardation composite: r=+0.396 (p=0.0001)\n"
+        "• Activation–Retardation: r=+0.396 (p=0.0001)\n"
         "• Manic–Depressive contrast: r=+0.284 (Δp=0.104)\n"
         "• Overall Symptom Burden: r=+0.239 (Δp=0.021)\n"
         "YMRS-adj. BPRS 16+18: r=−0.217 (p=0.032)"
     )
     axD.text(0.98, 0.04, note_d, transform=axD.transAxes, ha="right", va="bottom",
-             fontsize=8.0, bbox=dict(boxstyle="round,pad=0.38", fc="#F8F9FA", ec="#CCCCCC", alpha=0.95))
+             fontsize=7.9, bbox=dict(boxstyle="round,pad=0.38", fc="#F8F9FA", ec="#CCCCCC", alpha=0.95))
 
     out = os.path.join(FIG_DIR, "Figure3_functional_activation_and_within_dx.png")
     fig.savefig(out, dpi=300, facecolor="white")
