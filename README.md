@@ -30,7 +30,17 @@ adhd-bd-brain-dimensions/
 ├── requirements.txt
 ├── .gitignore
 ├── results/
-│   └── Table_S_All125_Discovery_CV_Permutations.csv
+│   ├── Table_S_All125_Discovery_CV_Permutations.csv
+│   └── v2/                                   # Final v2 aggregate summary CSVs (Tables S2-S3, S7-S8, S10)
+│       ├── v2_diag5_alpha_sweep.csv
+│       ├── v2_h2h_clinical_weights.csv
+│       ├── v2_h2h_crossmodal_transfer.csv
+│       ├── v2_h2h_n59_rank1_infold_fixed.csv
+│       ├── v2_h2h_n71_n98_summary.csv
+│       ├── v2_slope_hc3_and_comorbid_cis.csv
+│       ├── v2_t1_n72_plsc_table2.csv
+│       ├── v2_t1_n72_rank1_infold_fixed.csv
+│       └── v2_t1_n72_sa_family_fdr.csv
 ├── v2/                                       # Primary v2 cortical morphology & head-to-head pipeline
 │   ├── 01_run_unified_v2_pipeline.py         # Unified multimodal PLSC discovery (N = 59)
 │   ├── 02_plot_unified_v2_summary.py         # Summary diagnostics plot
@@ -119,31 +129,13 @@ $env:DS000030_BASE_DIR = "D:\path\to\ds000030"
 ```
 
 ```bash
-# 1. Feature extraction & cohort construction
+# 1. Feature extraction & cohort construction (required for both Stage 1 and v2)
 python src/01_build_cohort_and_phenotypes.py
 python src/02_extract_fc.py
 python src/05_build_freesurfer_features.py
 python src/06_build_mind_networks.py
 
-# 2. Discovery PLSC & multiblock sensitivity
-python src/07_discovery_3tier_plsc.py
-python src/09_multiblock_plsc.py
-
-# 3. LCGO projection, within-diagnosis decomposition & clinical modeling
-python src/10_lcgo_and_sensitivity.py
-python src/11_within_dx_and_clinical_models.py
-python src/12_specificity_refit_audit.py
-
-# 4. Matched 200-split (40x5) CV permutations (all 125 discovery LVs) & LV1 sign-only BSRs
-python src/14_final_all125_and_signonly_bsr.py
-
-# 5. Additional sensitivity checks (OLS scanner, MDD/SUD, no-GSR, SAGER sex-stratified)
-python src/16_editor_triage_sensitivities.py
-
-# 6. Stage 1 figures (optional)
-python src/15_generate_submission_figures.py
-
-# 7. Primary v2 cortical morphology & head-to-head pipeline
+# 2. Primary v2 cortical morphology, head-to-head comparisons & Figures 1-4
 python v2/01_run_unified_v2_pipeline.py
 python v2/03_run_unified_v2_rank2_diagnostics.py
 python v2/05_run_final_5_verifications.py
@@ -153,11 +145,28 @@ python v2/10_run_t1_n72_plsc_discovery_table.py
 python v2/11_fix_rank1_clr_and_cis.py
 python v2/12_run_struct_vs_func_head2head.py
 python v2/generate_v2_figures.py
+
+# 3. Optional Stage 1 historical lineage (45 models, 125 LVs & vertex-wise checks)
+python src/07_discovery_3tier_plsc.py
+python src/09_multiblock_plsc.py
+python src/10_lcgo_and_sensitivity.py
+python src/11_within_dx_and_clinical_models.py
+python src/12_specificity_refit_audit.py
+python src/14_final_all125_and_signonly_bsr.py
+python src/15_generate_submission_figures.py
+python src/16_editor_triage_sensitivities.py
+python src/17_vertex_sbm_pipeline.py
+python src/18_advisor_major_revision_analyses.py
 ```
 
 ### Included Summary Results
 
-`results/Table_S_All125_Discovery_CV_Permutations.csv` contains complete machine-readable statistics for all 125 single-block discovery latent variables across 45 configuration × modality models, including explained covariance, full-sample permutation *p*, 40×5 cross-validated mean *r*, fold-level SD, repeat-level SD, positive-fold fraction, matched permutation count (*B* = 1,000 or 5,000), exceedances, matched *p*_cv, and Benjamini–Hochberg *q*_cv.
+- `results/Table_S_All125_Discovery_CV_Permutations.csv` contains complete machine-readable statistics for all 125 single-block discovery latent variables across 45 configuration × modality models, including explained covariance, full-sample permutation *p*, 40×5 cross-validated mean *r*, fold-level SD, repeat-level SD, positive-fold fraction, matched permutation count (*B* = 1,000 or 5,000), exceedances, matched *p*_cv, and Benjamini–Hochberg *q*_cv.
+- `results/v2/` contains all nine aggregate (non-subject-level) v2 summary CSVs cited in Supplementary Tables S2, S3, S7, S8, and S10:
+  - `v2_t1_n72_plsc_table2.csv`, `v2_t1_n72_rank1_infold_fixed.csv`, and `v2_t1_n72_sa_family_fdr.csv` (primary T1w *N* = 72 PLSC discovery, leak-free rank-1 audit, and SA family FDR);
+  - `v2_diag5_alpha_sweep.csv` (continuous diagnosis-weighting *α* sweep, *N* = 59);
+  - `v2_slope_hc3_and_comorbid_cis.csv` (HC3/Freedman–Lane slope tests and withheld BD+ADHD 95% CIs);
+  - `v2_h2h_n71_n98_summary.csv`, `v2_h2h_crossmodal_transfer.csv`, `v2_h2h_clinical_weights.csv`, and `v2_h2h_n59_rank1_infold_fixed.csv` (same-sample structure vs. function head-to-head PLSC and leak-free *N* = 59 rank-1 audit).
 
 ---
 

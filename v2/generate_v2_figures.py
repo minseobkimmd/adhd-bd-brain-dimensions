@@ -1,6 +1,6 @@
 """Generate 4 publication-grade 300-DPI main figures for BP:CNNI v2.
 
-Outputs under d:/project/ds000030/analysis/submission_v2/:
+Outputs under <DS000030_BASE_DIR>/analysis/submission_v2/:
   - Figure1_v2.png : Cohort, comorbidity, 14-scale clinical profiles, study design
   - Figure2_v2.png : eTIV-SA scaling, log(CT)-log(SA) S/D plane, directional AUCs, scaling sensitivity
   - Figure3_v2.png : Global x Diagnosis 2x2, fsaverage5 SA CLR BSR surface maps + lollipop, 14-scale profile

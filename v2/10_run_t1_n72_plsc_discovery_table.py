@@ -1,7 +1,7 @@
 """Step 10: Complete T1w N=72 Integrated PLSC Discovery Table, Subspace/Rank Tests,
 MDD & Sign-Unified D68 (log SA - log CT) Audit, and Figure 1 Cache.
 
-Outputs (all in d:/project/ds000030/analysis/unified_v2/):
+Outputs (all in <DS000030_BASE_DIR>/analysis/unified_v2/):
   - v2_t1_n72_plsc_table2.csv
   - v2_t1_n72_subspace_and_rank.csv
   - v2_table1_mdd_and_d68_fix.csv

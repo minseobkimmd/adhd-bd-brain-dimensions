@@ -1,6 +1,6 @@
 """Step 12: Head-to-Head Same-Sample Structure vs. Function PLSC Comparison (Parallel).
 
-Strictly isolated inside d:/project/ds000030/analysis/unified_v2/.
+Strictly isolated inside <DS000030_BASE_DIR>/analysis/unified_v2/.
 Does NOT modify analysis/submission/, analysis/submission_v2/, or GitHub.
 
 Compares cortical morphology and resting-state functional connectivity on the

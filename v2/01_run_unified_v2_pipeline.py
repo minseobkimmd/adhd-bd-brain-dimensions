@@ -12,7 +12,7 @@ in-fold ComBat + OLS residualization + z-scoring + block scaling, matched
   Complementary HC-inclusive check: N=160 (101 HC + 34 ADHD-only + 25 BD-only),
     X (172) x Y (10: [SCID_ADHD, SCID_BD, SR8]).
 
-Saves under d:/project/ds000030/analysis/unified_v2/:
+Saves under <DS000030_BASE_DIR>/analysis/unified_v2/:
   - v2_step1_discovery.csv
   - v2_step1_hc_inclusive.csv
   - v2_step2_decomposition.csv

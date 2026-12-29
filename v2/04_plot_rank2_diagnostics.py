@@ -1,6 +1,6 @@
 """Generate 6-panel Rank-2 & Latent-Space Diagnostic Figure (300 DPI).
 
-Reads CSVs from d:/project/ds000030/analysis/unified_v2/ and saves
+Reads CSVs from <DS000030_BASE_DIR>/analysis/unified_v2/ and saves
 unified_v2_rank2_diagnostics.png.
 """
 from pathlib import Path

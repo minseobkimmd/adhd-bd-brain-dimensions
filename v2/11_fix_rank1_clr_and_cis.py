@@ -18,7 +18,7 @@ Fixes and computes:
   6. Exact cosine similarity between equal-weight 14-scale vector v_equal and
      CT+SA / SA CLR clinical weight vectors V.
 
-Outputs (all inside d:/project/ds000030/analysis/unified_v2/):
+Outputs (all inside <DS000030_BASE_DIR>/analysis/unified_v2/):
   - v2_t1_n72_rank1_infold_fixed.csv
   - v2_slope_hc3_and_comorbid_cis.csv
   - v2_t1_n72_sa_family_fdr.csv

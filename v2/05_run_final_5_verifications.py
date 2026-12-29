@@ -1,6 +1,6 @@
 """Final 5-Part Verification Bundle for Unified Multiblock PLSC (v2).
 
-Isolated strictly inside d:/project/ds000030/analysis/unified_v2/.
+Isolated strictly inside <DS000030_BASE_DIR>/analysis/unified_v2/.
 Does NOT touch analysis/submission/ or any GitHub repository.
 
 Parts:
