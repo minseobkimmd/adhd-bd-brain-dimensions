@@ -1,21 +1,23 @@
-# Cortical Thickness, Surface Area, and Activation-Related Connectivity in Adult ADHD and Bipolar I Disorder: The Position of Comorbid ADHD
+# Cortical Dimensions of Diagnostic Differentiation and Symptom Burden in Adult ADHD and Bipolar I Disorder
 
 **Author:** Min Seob Kim  
-**Affiliation:** City Hall Station Saint Mary's Psychiatric Clinic  
+**Affiliation:** City Hall Station Saint Mary's Psychiatric Clinic, Seoul, Republic of Korea  
 **Dataset:** UCLA Consortium for Neuropsychiatric Phenomics LA5c Study (OpenNeuro [`ds000030`](https://openneuro.org/datasets/ds000030), CC0)  
 **Target Journal:** *Biological Psychiatry: Cognitive Neuroscience and Neuroimaging* (Archival Report)
+
+> **Status:** Private repository during peer review. Available to editors and reviewers upon request; will be made publicly accessible upon publication.
 
 ---
 
 ## Overview
 
-This repository provides the reproducible analysis code and complete 125-component parcel/network cross-validation permutation summary table accompanying the manuscript *"Cortical Thickness, Surface Area, and Activation-Related Connectivity in Adult ADHD and Bipolar I Disorder: The Position of Comorbid ADHD."*
+This repository provides the reproducible analysis code and complete 125-component parcel/network cross-validation permutation catalog accompanying the manuscript *"Cortical Dimensions of Diagnostic Differentiation and Symptom Burden in Adult ADHD and Bipolar I Disorder."*
 
 ### Summary of Main Findings
 
-1. **Global Cortical-Architecture Opposition & Log-Volume Cancellation:** Two global metrics alone (mean thickness + eTIV-adjusted total surface area) matched full `fsaverage5` vertex-wise differentiation between ADHD and BD (*r* = 0.407 vs. 0.413; score *r* = 0.964), while global-adjusted vertices were non-significant (*r* = 0.161, *p* = 0.120). Across 68 Desikan–Killiany regions, 89.7% (61/68) showed opposing signs (BD thinner, ADHD smaller SA), attenuating log-volume effects by 55.0% (*r* = 0.167 vs. log-contrast *r* = 0.429).
-2. **Within-Diagnosis Activation-Related Connectivity & LODO Transfer:** Somatomotor–limbic/default connectivity tracked behavioral activation opposing motor retardation (*r* = 0.340, *p* = 0.0032, *q*_135 = 0.048), persisted after removing diagnosis differences (*r* = 0.288, *p* = 0.011; SCHZ 57.7% covariance share), and transferred significantly from ADHD+BD to SCHZ (*r* = 0.342, *p* = 0.039; reverse *r* = 0.193, *p* = 0.075).
-3. **Comorbid Positioning:** Withheld BD+ADHD adults—contextualized via a contemporaneous LA5C recruitment protocol permitting ADHD in BD-I (Zvinyatskovskiy, 2015)—showed intermediate mean morphology sensitive to fMRI eligibility and numerically higher connectivity (*n* = 12, non-significant).
+1. **Global Cortical Thickness–Area Contrast & Volume Cancellation:** Integrated PLSC (*N* = 72: 41 ADHD-only, 31 BD-only) recovered a diagnostic dimension (CV *r* = +0.433, *p* = 0.0006, *q* = 0.0036) aligned with global thickness–area contrast (*r* = +0.898). A single intracranial volume–adjusted logarithmic contrast (`D₆₈ = mean(log SA − log CT)`) differentiated disorders more strongly than native FreeSurfer `CortexVol` (AUC = 0.766 vs. 0.573; DeLong *p* = 0.010), primarily reflecting ADHD-only deviation from healthy controls (*d* = −0.78 vs. BD-only +0.04) and attenuating without eTIV adjustment (AUC = 0.594). Across 68 Desikan–Killiany parcels (89.7%) and 18,704 `fsaverage5` vertices (70.6%), opposing CT and SA shifts attenuated mean log-volume effects by 55.0% and 44.4%, respectively.
+2. **Global-Adjusted Regional Morphology & Relative Surface Area:** After removing global cortical metrics and diagnostic means, regional morphology covaried with 14 affective–impulsive symptom scales (CV *r* = +0.342, *p* = 0.010, *q* = 0.020), closely tracked by centered log-ratio relative surface area (`SA CLR`: CV *r* = +0.334; brain-score *r* = 0.809 overall, 0.942 in BD-I). Within-group associations were descriptively concentrated in BD-I (*r* = +0.524–+0.532 vs. +0.006–+0.051 in ADHD-only), amid sixfold greater symptom variance in BD-I.
+3. **Same-Sample Structure vs. Function Boundary & Comorbid Positioning:** In matched 40×5 cross-validated comparisons (`v2/12_run_struct_vs_func_head2head.py`), resting-state functional connectivity (rsFC) did not generalize inside ADHD and BD alone (*N* = 71/59) and captured an orthogonal activation–retardation axis only when schizophrenia-spectrum adults were included (*N* = 98 clinician 8-scale set, within-diagnosis *r* = +0.285; individual-level brain-score concordance *r* = −0.158 to +0.026). Withheld comorbid BD+ADHD adults (*n* = 18; contextualized via Zvinyatskovskiy, 2015) showed mean diagnostic scores between single-disorder groups with wide confidence intervals (`D₆₈` 72.5% [17.4%, 128.7%]; fMRI-passing *n* = 12: 37.1%–40.6%).
 
 ---
 
@@ -29,7 +31,21 @@ adhd-bd-brain-dimensions/
 ├── .gitignore
 ├── results/
 │   └── Table_S_All125_Discovery_CV_Permutations.csv
-└── src/
+├── v2/                                       # Primary v2 cortical morphology & head-to-head pipeline
+│   ├── 01_run_unified_v2_pipeline.py         # Unified multimodal PLSC discovery (N = 59)
+│   ├── 02_plot_unified_v2_summary.py         # Summary diagnostics plot
+│   ├── 03_run_unified_v2_rank2_diagnostics.py# Rank-2 subspace, alpha sweep & ablation diagnostics
+│   ├── 04_plot_rank2_diagnostics.py          # Rank-2 diagnostics figure
+│   ├── 05_run_final_5_verifications.py       # 2x2 global x Dx removal, global models & simulations
+│   ├── 06_plot_final_5_verifications.py      # 5-part verification figure
+│   ├── 07_run_final_6_freeze.py              # CortexVol, allometry, SA CLR & BD-only confounder checks
+│   ├── 08_plot_final_6_freeze.py             # Freeze verification figure
+│   ├── 09_fix_pcorr_and_infold_dir.py        # Rank-adjusted partial correlations & directional AUCs
+│   ├── 10_run_t1_n72_plsc_discovery_table.py # Primary T1w N = 72 integrated PLSC discovery table
+│   ├── 11_fix_rank1_clr_and_cis.py           # Leak-free N = 72 rank-1, HC3 slopes & comorbid 95% CIs
+│   ├── 12_run_struct_vs_func_head2head.py    # Same-sample Structure vs. Function PLSC & N = 59 rank-1
+│   └── generate_v2_figures.py                # Reproduces final v2 Figures 1-4 (300 DPI)
+└── src/                                      # Stage 1 historical lineage (45 models, 125 LVs)
     ├── paths.py                              # Portable path configuration (DS000030_BASE_DIR)
     ├── 01_build_cohort_and_phenotypes.py     # Cohort QC, SCID audit, clinical/self-report tables
     ├── 02_extract_fc.py                      # Resting-state fMRI denoising & Schaefer-100/AAL-12 FC
@@ -124,8 +140,19 @@ python src/14_final_all125_and_signonly_bsr.py
 # 5. Additional sensitivity checks (OLS scanner, MDD/SUD, no-GSR, SAGER sex-stratified)
 python src/16_editor_triage_sensitivities.py
 
-# 6. Publication figures (Figures 1-4, 300 DPI)
+# 6. Stage 1 figures (optional)
 python src/15_generate_submission_figures.py
+
+# 7. Primary v2 cortical morphology & head-to-head pipeline
+python v2/01_run_unified_v2_pipeline.py
+python v2/03_run_unified_v2_rank2_diagnostics.py
+python v2/05_run_final_5_verifications.py
+python v2/07_run_final_6_freeze.py
+python v2/09_fix_pcorr_and_infold_dir.py
+python v2/10_run_t1_n72_plsc_discovery_table.py
+python v2/11_fix_rank1_clr_and_cis.py
+python v2/12_run_struct_vs_func_head2head.py
+python v2/generate_v2_figures.py
 ```
 
 ### Included Summary Results
