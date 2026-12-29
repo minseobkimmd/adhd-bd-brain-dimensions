@@ -1,6 +1,6 @@
 # Cortical Dimensions of Diagnostic Differentiation and Symptom Burden in Adult ADHD and Bipolar I Disorder
 
-**Author:** Min Seob Kim  
+**Author:** Min Seob Kim, MD, PhD  
 **Affiliation:** City Hall Station Saint Mary's Psychiatric Clinic, Seoul, Republic of Korea  
 **Dataset:** UCLA Consortium for Neuropsychiatric Phenomics LA5c Study (OpenNeuro [`ds000030`](https://openneuro.org/datasets/ds000030), CC0)  
 **Target Journal:** *Biological Psychiatry: Cognitive Neuroscience and Neuroimaging* (Archival Report)
